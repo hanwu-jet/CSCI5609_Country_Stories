@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <title>Money &amp; Happiness</title>
+  <defs>
+    <linearGradient id="globe" x1="0.12" y1="0.08" x2="0.88" y2="0.96">
+      <stop offset="0" stop-color="#3B7BF6"/>
+      <stop offset="0.52" stop-color="#16B3A0"/>
+      <stop offset="1" stop-color="#9BDD4A"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.24" r="0.62">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="coin" x1="0.2" y1="0.1" x2="0.8" y2="0.95">
+      <stop offset="0" stop-color="#FFD84D"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </linearGradient>
+    <clipPath id="round"><circle cx="29" cy="35" r="25"/></clipPath>
+  </defs>
+  <circle cx="29" cy="35" r="25" fill="url(#globe)"/>
+  <g clip-path="url(#round)" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.6">
+    <ellipse cx="29" cy="35" rx="10.5" ry="25"/>
+    <path d="M2 24.5 C14 21.5 44 21.5 56 24.5"/>
+    <path d="M2 47 C14 50 44 50 56 47"/>
+  </g>
+  <circle cx="29" cy="35" r="25" fill="url(#shine)"/>
+  <circle cx="20.5" cy="31" r="3.1" fill="#FFFFFF"/>
+  <circle cx="37.5" cy="31" r="3.1" fill="#FFFFFF"/>
+  <path d="M17 40 Q29 52.5 41 40" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round"/>
+  <circle cx="50.5" cy="13.5" r="10.5" fill="url(#coin)" stroke="#FFFFFF" stroke-width="2.6"/>
+  <path d="M53.6 9.6 C52.6 8.6 49.2 8.3 48.3 10.2 C47.4 12.2 49.9 13 50.9 13.3 C52.3 13.7 54.3 14.4 53.4 16.6 C52.6 18.5 49.1 18.3 47.6 17.1 M50.6 7.1 V8.6 M50.6 18.4 V19.9"
+        fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

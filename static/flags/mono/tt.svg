@@ -1,0 +1,8 @@
+<!-- Monochrome derivative: lipis/flag-icons v7.3.2, tt; MIT; see ../LICENSE.txt and ../ATTRIBUTION.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" id="flag-icons-tt" viewBox="0 0 512 512" fill="#444444" color="#444444">
+  <path fill="#f4f4f4" d="M0 0h512v512H0z" style="width:0" />
+  <g fill-rule="evenodd">
+    <path fill="#656565" d="M371 512 0 1v510.7zM141 0l371 511V.2z" />
+    <path fill="#444444" d="M22.2.2h94.9l374.5 511.3h-97.9z" />
+  </g>
+</svg>

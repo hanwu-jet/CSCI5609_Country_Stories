@@ -1,0 +1,6 @@
+<!-- Monochrome derivative: lipis/flag-icons v7.3.2, cz; MIT; see ../LICENSE.txt and ../ATTRIBUTION.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" id="flag-icons-cz" viewBox="0 0 512 512" fill="#444444" color="#444444">
+  <path fill="#f4f4f4" d="M0 0h512v256H0z" />
+  <path fill="#6f6f6f" d="M0 256h512v256H0z" />
+  <path fill="#6f6f6f" d="M300 256 0 56v400z" />
+</svg>

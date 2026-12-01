@@ -1,0 +1,6 @@
+<!-- Luminance stencil derived from lipis/flag-icons v7.3.2; original geometry retained. MIT; see ../LICENSE.txt and ../ATTRIBUTION.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" id="flag-icons-dk" viewBox="0 0 512 512" fill="#000000" color="#000000">
+  <path fill="#3a3a3a" d="M0 0h512.1v512H0z" />
+  <path fill="#ffffff" d="M144 0h73.1v512H144z" />
+  <path fill="#ffffff" d="M0 219.4h512.1v73.2H0z" />
+</svg>

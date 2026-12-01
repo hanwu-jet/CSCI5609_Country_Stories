@@ -1,2 +1,72 @@
-# CSCI5609_Country_Stories
-CSCI 5609: country marbles, income and happiness trajectories, comparisons, and exploratory patterns. Based on our Direct Labels group project.
+# Country Stories · Money & Happiness
+
+CSCI 5609 visualization project update. Pick a country from a jar of glass marbles, then follow its income and happiness through time.
+
+**Website:** https://hanwu-jet.github.io/CSCI5609_Country_Stories/journey  
+**Update PDF:** [Country Stories: design and demo walkthrough](docs/update/CSCI5609_Country_Stories.pdf)
+
+This independent review repository builds on [the team’s original Direct Labels project](https://github.com/shuyugan/CSCI5609_Direct_Labels). Original project credits: Han Wu, Muhammad Shakil, Shuyu Gan, William Walker. This release does not replace or modify that repository.
+
+## Try the demo
+
+Open the website in a desktop browser. Search **India**, choose it, then click **Follow its story** and **Now rewind the story**. The same marble enters the scatterplot and the happiness timeline. Pause playback or move the survey-window slider at any time.
+
+- A quieter opening reveals one country before showing more analysis.
+- Marble area represents log GDP per capita; color represents life evaluation. Etched flag patterns help identify countries without introducing national colors.
+- Hover nudges, dragging, and stirring make the jar tactile; position and motion in the jar do not encode data.
+- Country comparisons, exploratory trajectory clusters, factor glyphs, and Draw the Ending remain available.
+- Missing observations stay missing. Chart markers have fixed size; their positions encode values. Reduced-motion preferences skip the flights.
+
+## Repository guide
+
+- `src/`: SvelteKit + D3 website, including Journey, Explorer, and bonus activities.
+- `static/data/`: prepared project datasets; `static/flags/`: flag patterns, attribution, and license.
+- `tests/`: data, layout, interaction-physics, and trajectory-grouping checks.
+- `docs/update/`: update PDF, screenshots, and a reproducible PDF generator.
+- `docs/`: earlier design notes, retained as historical context.
+- `.github/workflows/pages.yml`: checks, build, and GitHub Pages deployment.
+
+| Route | Content |
+| --- | --- |
+| `/journey` | Country marbles and the guided story (start here) |
+| `/explorer` | Linked analytical views, comparisons, patterns, and glyphs |
+| `/bonus` | Draw the Ending and other prediction activities |
+| `/` | Original world map |
+
+## Run locally
+
+Use Node.js 22.17 or newer.
+
+```sh
+git clone https://github.com/hanwu-jet/CSCI5609_Country_Stories.git
+cd CSCI5609_Country_Stories
+npm install
+npm run dev
+```
+
+Open http://localhost:5173/journey.
+
+```sh
+npm run check
+npm test
+npm run build
+```
+
+## Publish
+
+GitHub Pages is configured to use **GitHub Actions**. Pushing to `main` runs checks and publishes the site. The workflow sets `BASE_PATH=/CSCI5609_Country_Stories` so assets and deep links work under the repository URL. You can also run the Pages workflow manually from the Actions tab.
+
+For a local preview of the Pages build:
+
+```sh
+BASE_PATH=/CSCI5609_Country_Stories npm run build
+npm run preview
+```
+
+Open the displayed local URL with `/CSCI5609_Country_Stories/journey` appended.
+
+## Data and interpretation
+
+The existing dataset includes 167 countries and 14 overlapping survey windows labeled by their end year (2011–2025). GDP per capita uses purchasing-power-adjusted dollars; life evaluation uses a 0–10 scale. The latest window has 144 countries with both measures. The trajectory grouping uses relative changes across complete observed windows; it is exploratory, not a causal or confirmatory analysis. See the in-app measurement notes and `docs/trajectory-demo.md` for details.
+
+Data sources remain the team’s World Happiness Report and World Bank preparation. The original map retains its existing external GeoJSON source. Flag geometry derives from `lipis/flag-icons`; its MIT license and detailed attribution are in `static/flags/`. No new blanket license is asserted over the original group project.

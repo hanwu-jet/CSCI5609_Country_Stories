@@ -1,0 +1,17 @@
+MONOCHROME COUNTRY BADGES
+
+Derived from lipis/flag-icons v7.3.2.
+Source: https://github.com/lipis/flag-icons/tree/v7.3.2
+Pinned archive: https://codeload.github.com/lipis/flag-icons/tar.gz/refs/tags/v7.3.2
+SHA-256: 6a5497e1029e66415c3941a5e5ee001944b0a7e46bf365c6d5a91a033acee87e
+Copyright (c) 2013 Panayiotis Lipiridis. MIT License; full terms in LICENSE.txt.
+
+Modifications: source 1x1 SVG geometry and local references retained; all paint colors converted to neutral gray, with gray ink range 68–244. No new flag shapes were invented.
+Coverage: 165 sourced flag patterns and 2 letter fallbacks for 167 dataset countries.
+
+Identity and time: patterns reflect the pinned library version, not a reconstruction of the flags used during any survey window. These symbols identify dataset records and do not assert political status. Names remain the primary identification. Grayscale removes color distinctions, so some patterns can look alike.
+Mapping notes: Congo -> cg; DR Congo -> cd; Hong Kong SAR -> hk; Taiwan (dataset geo TWN, missing iso3) -> tw; Kosovo -> the library's xk, marked non-ISO by that source. North Cyprus and Somaliland Region have no source match; CYN and SOL are existing dataset geographic identifiers, not official ISO codes.
+Nepal retains its authentic nonrectangular geometry; use a neutral background beneath the badge when needed. The square source presentation and a circular crop can obscure edge details.
+
+This release includes the pre-generated SVG assets. The original conversion script is not bundled.
+See manifest.json for every source file, mapping decision, and content hash.
