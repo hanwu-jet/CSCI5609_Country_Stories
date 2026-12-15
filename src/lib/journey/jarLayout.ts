@@ -46,7 +46,14 @@ export function marbleRadius(gdp: number | null, count = 167): number {
 	return Math.sqrt(7.2 ** 2 + t * (15.2 ** 2 - 7.2 ** 2)) * density;
 }
 
-/** Seeded layout: location is arbitrary and never encodes a country's data. */
+function compareGdp(a: JarMarble, b: JarMarble): number {
+	if (a.gdp === null && b.gdp === null) return a.id.localeCompare(b.id, 'en');
+	if (a.gdp === null) return -1;
+	if (b.gdp === null) return 1;
+	return a.gdp - b.gdp || a.id.localeCompare(b.id, 'en');
+}
+
+/** Seeded layout with larger GDP marbles settling lower in the jar. */
 export function createJarLayout(countries: Country[], year: number, seed = 5609): JarMarble[] {
 	const random = d3.randomLcg(seed / 2147483647);
 	const nodes = [...countries].sort((a, b) => a.whrName.localeCompare(b.whrName, 'en')).map((country): JarMarble => {
@@ -54,25 +61,46 @@ export function createJarLayout(countries: Country[], year: number, seed = 5609)
 		const gdp = point?.gdp != null && Number.isFinite(point.gdp) && point.gdp > 0 ? point.gdp : null;
 		const happiness = point && Number.isFinite(point.ladder) ? point.ladder : null;
 		const r = marbleRadius(gdp, countries.length);
-		const y = 142 + random() * 215;
-		const [left, right] = jarBounds(y, r);
-		return { id: country.whrName, country, gdp, happiness, r, x: left + random() * (right - left), y, targetX: 0, targetY: 0 };
+		return { id: country.whrName, country, gdp, happiness, r, x: 0, y: 0, targetX: 0, targetY: 0 };
 	});
-	const simulation = d3.forceSimulation(nodes).randomSource(random)
-		.force('collide', d3.forceCollide<JarMarble>((n) => n.r + 1.05).strength(1).iterations(3))
-		.force('center-x', d3.forceX<JarMarble>(360).strength(0.003))
-		.force('center-y', d3.forceY<JarMarble>(263).strength(0.003))
-		.velocityDecay(0.55).stop();
-	for (let i = 0; i < 260; i++) {
-		simulation.tick();
-		for (const node of nodes) constrainMarble(node);
+	const byGdp = [...nodes].sort(compareGdp);
+	const rows: JarMarble[][] = [];
+	let row: JarMarble[] = [];
+	let rowWidth = 0;
+	for (const node of [...byGdp].reverse()) {
+		const width = node.r * 2 + 1.05;
+		if (row.length && rowWidth + width > 500) {
+			rows.push(row);
+			row = [];
+			rowWidth = 0;
+		}
+		row.push(node);
+		rowWidth += width;
 	}
-	simulation.stop();
+	if (row.length) rows.push(row);
+
+	let rowBottom = 377;
+	for (const current of rows) {
+		const maxRadius = Math.max(...current.map((node) => node.r));
+		const positions = current.map((node) => ({ node, y: rowBottom - node.r }));
+		const bounds = positions.map(({ node, y }) => jarBounds(y, node.r));
+		const left = Math.max(...bounds.map(([min]) => min));
+		const right = Math.min(...bounds.map(([, max]) => max));
+		const width = current.reduce((sum, node) => sum + node.r * 2 + 1.05, 0) - 1.05;
+		const slack = Math.max(0, right - left - width);
+		let cursor = left + random() * slack;
+		for (const { node, y } of positions) {
+			node.targetX = cursor + node.r;
+			node.targetY = y;
+			node.x = node.targetX;
+			node.y = node.targetY;
+			cursor += node.r * 2 + 1.05;
+		}
+		rowBottom -= maxRadius * 2 + 1.05;
+	}
 	for (const node of nodes) {
 		node.vx = 0;
 		node.vy = 0;
-		node.targetX = node.x;
-		node.targetY = node.y;
 	}
 	return nodes;
 }

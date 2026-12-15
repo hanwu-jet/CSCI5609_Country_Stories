@@ -5,6 +5,7 @@
 	import CountryBadge from '../../lib/journey/CountryBadge.svelte';
 	import JourneyCharts from '../../lib/journey/JourneyCharts.svelte';
 	import PatternStory from '../../lib/journey/PatternStory.svelte';
+	import CountrySurvey from '../../lib/journey/CountrySurvey.svelte';
 	import FactorGlyphs from '../../lib/explorer/FactorGlyphs.svelte';
 	import { explorer } from '../../lib/explorer/state.svelte';
 	import type { Country, ExplorerData } from '../../lib/explorer/types';
@@ -23,6 +24,7 @@
 	let chapter = $state('snapshot');
 	let showFactors = $state(false);
 	let showAbout = $state(false);
+	let showSurvey = $state(false);
 	let mounted = $state(false);
 	let sourceDialog: HTMLDialogElement;
 	let historyChart = $state<{ playStory: () => void; pauseStory: () => void }>();
@@ -175,6 +177,7 @@
 					{#if query.trim()}<div class="search-results" role="group" aria-label="Matching countries">{#each matches as match}<button type="button" onclick={() => choose(match.whrName)}><span>{match.name}</span><small>{match.region}</small></button>{:else}<p>No matching country. Try its English name.</p>{/each}</div>{/if}
 				</form>
 				<button class="random text-button" onclick={chooseRandom} disabled={!data}>Or pick one for me</button>
+				<button class="survey-launch" onclick={() => showSurvey = true}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5 10 4h4l1.5 2.5H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3.5Z"/><circle cx="12" cy="12" r="3.2"/></svg>Take the Country survey</button>
 			</div>
 			<div class="jar-stage">
 				{#if data}<CountryJar countries={data.countries} {selected} onselect={choose} year={SNAPSHOT_YEAR} identityInFlight={flight?.from === 'jar'} />{:else if error}<p class="load-message" role="alert">{error} <button onclick={() => location.reload()}>Try again</button></p>{:else}<div class="load-message" role="status">Gathering the world…</div>{/if}
@@ -225,6 +228,8 @@
 	{/if}
 </main>
 
+	<CountrySurvey {data} bind:open={showSurvey} onselect={choose} />
+
 {#if flight}
 	<div class="travelling-marble" aria-hidden="true" style={`left:${flight.x}px;top:${flight.y}px;width:${flight.size}px;height:${flight.size}px`}>
 		<CountryBadge country={flight.country} year={flight.year} size={flight.size} />
@@ -239,6 +244,7 @@
 
 <style>
 	.travelling-marble{position:fixed;z-index:60;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 5px 9px #17394a25);will-change:left,top;}
+	.survey-launch{display:inline-flex;align-items:center;gap:8px;margin-top:28px;border:1px solid #b9ced3;border-radius:100px;padding:11px 17px;background:#fff;color:#194c5b;font-size:14px;font-weight:600;}.survey-launch svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}.survey-launch:hover{background:#edf6f6;border-color:#087e84;}
 	.travelling-marble span{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:5px 10px;border-radius:20px;background:#fffffff2;color:#17394a;font:600 13px/1.3 Arial,Helvetica,sans-serif;box-shadow:0 2px 12px #17394a0c;}
 	:global(body:has(.journey)){margin:0;background:#f8fbfc;color:#142c3d;}
 	:global(html:has(.journey)){scroll-padding-top:78px;}

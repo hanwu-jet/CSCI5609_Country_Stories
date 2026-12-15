@@ -19,7 +19,6 @@
 	</a>
 	<div class="links">
 		<a href={resolve('/journey')} class="bonus-link">The country jar</a>
-		<a href={resolve('/')} class:on={page.route.id === '/'}>World map</a>
 		<a href={resolve('/explorer')} class:on={page.route.id === '/explorer'}>Explorer</a>
 		<a href={resolve('/bonus')} class:on={page.route.id === '/bonus'} class="bonus-link">Bonus Lab</a>
 	</div>

@@ -97,7 +97,7 @@
 		simulation = d3.forceSimulation(next).stop()
 			.force('collide', d3.forceCollide<JarMarble>((n) => n.r + 1.05).strength(1).iterations(3))
 			.force('x', d3.forceX<JarMarble>((n) => n.targetX).strength(0.07))
-			.force('y', d3.forceY<JarMarble>((n) => n.targetY).strength(0.07))
+			.force('y', d3.forceY<JarMarble>((n) => n.targetY).strength(0.16))
 			.velocityDecay(0.6)
 			.on('tick', () => {
 				for (const node of simulation!.nodes()) constrainMarble(node);
@@ -323,7 +323,7 @@
 	.jar-svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; outline: none; border-radius: 24px; }
 	.jar-svg:focus-visible { outline: 2px solid #739eae; outline-offset: -10px; }
 	.glass-art { pointer-events: none; }
-	.marble { cursor: grab; }
+	.marble { cursor: pointer; }
 	.marble:active { cursor: grabbing; }
 	.marble.in-flight { opacity: 0; pointer-events: none; }
 	.marble-tooltip { position: absolute; z-index: 2; transform: translate(-50%, -100%); box-sizing: border-box; min-width: 200px; max-width: 250px; padding: 10px 13px 9px; border: 1px solid #d4e2e8; border-radius: 10px; background: #fffffff5; box-shadow: 0 5px 20px #244b6112; pointer-events: none; text-align: left; }
