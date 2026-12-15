@@ -24,16 +24,16 @@ export function jarBounds(y: number, r: number): [number, number] {
 	return [side + r, JAR_WIDTH - side - r];
 }
 
-export function constrainMarble(node: JarMarble) {
+export function constrainMarble(node: JarMarble, restitution = 0) {
 	const low = 126 + node.r;
 	const high = 377 - node.r;
 	const oldY = node.y;
 	node.y = Math.max(low, Math.min(high, node.y));
-	if (node.y !== oldY) node.vy = 0;
+	if (node.y !== oldY) node.vy = -(node.vy ?? 0) * restitution;
 	const [left, right] = jarBounds(node.y, node.r);
 	const oldX = node.x;
 	node.x = Math.max(left, Math.min(right, node.x));
-	if (node.x !== oldX) node.vx = 0;
+	if (node.x !== oldX) node.vx = -(node.vx ?? 0) * restitution;
 	if (node.fx != null) node.fx = node.x;
 	if (node.fy != null) node.fy = node.y;
 }

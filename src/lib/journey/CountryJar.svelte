@@ -4,7 +4,7 @@
 	import type { Country } from '../explorer/types';
 	import { windowLabel } from '../explorer/util';
 	import { createJarLayout, constrainMarble, GDP_DOMAIN, HAPPINESS_DOMAIN, JAR_HEIGHT, JAR_WIDTH, type JarMarble } from './jarLayout';
-	import { marbleNudges, MAX_NUDGE_SPEED, type NudgePoint } from './marbleNudge';
+	import { marbleNudges, pushMarble, brushSpring, BRUSH_DECAY, type NudgePoint } from './marbleNudge';
 	import CountryBadge from './CountryBadge.svelte';
 
 	let { countries, selected, onselect, year = 2025, identityInFlight = false }: {
@@ -25,6 +25,7 @@
 	let simulation: d3.Simulation<JarMarble, undefined> | null = null;
 	let stopTimer: ReturnType<typeof setTimeout> | undefined;
 	let nudging = false;
+	let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 	let nudgePoint: NudgePoint | null = null;
 	const lastNudged = new Map<string, number>();
 	let drag: { id: string; pointerId: number; startX: number; startY: number; moved: boolean; touch: boolean } | null = null;
@@ -46,6 +47,7 @@
 	function stop(finish = false) {
 		if (stopTimer) clearTimeout(stopTimer);
 		stopTimer = undefined;
+		if (nudging) simulation?.force('brush', null).velocityDecay(0.6);
 		nudging = false;
 		if (simulation) {
 			simulation.stop().alphaTarget(0);
@@ -79,7 +81,7 @@
 		stop();
 		simulation?.on('tick', null);
 		drag = null;
-		nudgePoint = null;
+		leaveJar();
 		lastNudged.clear();
 		if (!reducedMotion) {
 			for (const node of next) {
@@ -96,7 +98,7 @@
 			.force('y', d3.forceY<JarMarble>((n) => n.targetY).strength(0.16))
 			.velocityDecay(0.6)
 			.on('tick', () => {
-				for (const node of simulation!.nodes()) constrainMarble(node);
+				for (const node of simulation!.nodes()) constrainMarble(node, nudging ? 0.62 : 0);
 				publish();
 			});
 		if (!reducedMotion) {
@@ -114,7 +116,7 @@
 		query.addEventListener('change', update);
 		return () => query.removeEventListener('change', update);
 	});
-	onDestroy(() => { stop(); simulation?.on('tick', null); });
+	onDestroy(() => { clearPendingHover(); stop(); simulation?.on('tick', null); });
 	function localPoint(event: PointerEvent) {
 		const matrix = svg?.getScreenCTM();
 		return matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()) : null;
@@ -122,43 +124,58 @@
 	function stopNudging() {
 		if (!nudging) return;
 		stop();
-		// After a brief coast, discard the tiny residual velocity instead of doing 220 settling ticks.
+		// On a click, freeze at the visible position instead of chasing the returning ball.
 		for (const node of nodes) { node.vx = 0; node.vy = 0; }
+	}
+	function clearPendingHover() {
+		if (hoverTimer !== undefined) clearTimeout(hoverTimer);
+		hoverTimer = undefined;
+	}
+	function leaveJar() {
+		clearPendingHover();
+		nudgePoint = null;
+		if (!drag) hovered = null;
 	}
 	function brush(event: PointerEvent) {
 		const point = localPoint(event);
 		if (!point || event.pointerType === 'touch') return;
-		// Update identity only when the pointer moves, not when a moving SVG circle crosses it.
-		// This keeps a resting pointer's country details stable during the brief collision response.
-		const hit = nodes.find((node) => Math.hypot(node.x - point.x, node.y - point.y) <= node.r + 1);
-		hovered = hit?.id ?? null;
-		if (event.pointerType !== 'mouse' || event.buttons !== 0 || reducedMotion || !simulation || (stopTimer && !nudging)) {
-			nudgePoint = null;
-			return;
-		}
-		const current = { x: point.x, y: point.y, time: performance.now() };
-		if (!nudgePoint) { nudgePoint = current; return; }
-		if (current.time - nudgePoint.time < 45) return;
+		const current = { x: point.x, y: point.y, time: event.timeStamp };
 		const previous = nudgePoint;
-		nudgePoint = current;
+		const canBrush = event.pointerType === 'mouse' && event.buttons === 0 && !reducedMotion && (!stopTimer || nudging);
+		const dt = previous ? current.time - previous.time : 0;
+		const distance = previous ? Math.hypot(current.x - previous.x, current.y - previous.y) : 0;
+		// Group high-frequency mouse samples without discarding the path between frames.
+		if (canBrush && previous && dt >= 0 && dt < 5 && distance < 4) return;
+		nudgePoint = canBrush ? current : null;
+
+		// A fast pass should reveal the collision, not a succession of large tooltips.
+		// Save the target under the cursor before the physics tick moves it.
+		const hit = nodes.find(node => Math.hypot(node.x - current.x, node.y - current.y) <= node.r + 1);
+		clearPendingHover();
+		if (canBrush && dt > 0 && distance / dt > 0.25) {
+			hovered = null;
+			if (hit) hoverTimer = setTimeout(() => { hovered = hit.id; hoverTimer = undefined; }, 145);
+		} else hovered = hit?.id ?? null;
+
+		if (!canBrush || !previous || !simulation) return;
 		const impulses = marbleNudges(nodes, previous, current, lastNudged);
 		if (!impulses.length) return;
+		if (!nudging) {
+			nudging = true;
+			simulation.velocityDecay(BRUSH_DECAY).force('brush', brushSpring(nodes));
+		}
 		for (const impulse of impulses) {
-			const node = nodes.find((entry) => entry.id === impulse.id)!;
-			const vx = (node.vx ?? 0) + impulse.vx;
-			const vy = (node.vy ?? 0) + impulse.vy;
-			const limit = Math.min(1, MAX_NUDGE_SPEED / Math.hypot(vx, vy));
-			node.vx = vx * limit;
-			node.vy = vy * limit;
+			const node = nodes.find(entry => entry.id === impulse.id)!;
+			pushMarble(node, impulse);
 			lastNudged.set(node.id, current.time);
 		}
 		if (stopTimer) clearTimeout(stopTimer);
-		nudging = true;
-		simulation.alpha(0.08).restart();
-		stopTimer = setTimeout(stopNudging, 350);
+		simulation.alpha(0.3).restart();
+		stopTimer = setTimeout(stopNudging, 950);
 	}
 	function pointerDown(event: PointerEvent, node: JarMarble) {
 		if (!event.isPrimary || event.button !== 0) return;
+		clearPendingHover();
 		stopNudging();
 		nudgePoint = null;
 		// Pin at pointer-down so a click cannot lose its target to a neighbour's momentum.
@@ -213,6 +230,7 @@
 	function keyboard(event: KeyboardEvent) {
 		if (!nodes.length) return;
 		if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(event.key)) {
+			clearPendingHover();
 			stopNudging();
 			nudgePoint = null;
 		}
@@ -243,7 +261,7 @@
 			onkeydown={keyboard} onfocus={() => { if (!usingPointer) focused = selected ?? nodes[0]?.id ?? null; }}
 			onblur={() => { focused = null; usingPointer = false; }}
 			onpointermove={pointerMove} onpointerup={(event) => release(event, true)} onpointercancel={cancelDrag}
-			onpointerleave={() => { nudgePoint = null; if (!drag) hovered = null; }}>
+			onpointerleave={leaveJar}>
 			<defs>
 				<linearGradient id={`${uid}-glass`} x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#e5f2f6" stop-opacity=".65" /><stop offset=".18" stop-color="#fcffff" stop-opacity=".35" /><stop offset=".8" stop-color="#eef9fc" stop-opacity=".2" /><stop offset="1" stop-color="#c8e2eb" stop-opacity=".6" /></linearGradient>
 				<linearGradient id={`${uid}-rim`} x1="0" x2="0" y1="0" y2="1"><stop stop-color="#fff" /><stop offset=".52" stop-color="#e4f2f7" /><stop offset="1" stop-color="#bfd8e2" /></linearGradient>
@@ -293,11 +311,11 @@
 		<span class="legend-divider" aria-hidden="true">·</span>
 		<span>Happiness</span><span class="color-key"><small>low</small><span class="color-ramp" aria-hidden="true"></span><small>high</small></span>
 	</div>
-	<p class="move-hint">Hover to meet a country. Click to follow its story.</p>
+	<p class="move-hint">Sweep to stir. Pause to see a country. Click to follow its story.</p>
 	<details class="jar-method">
 		<summary>How to read and move the marbles</summary>
 		<p>One marble per country; {countries.length} countries remain in the jar, including those with missing data. Click or tap to choose. Drag with a mouse, or drag sideways on touch screens; vertical swipes scroll the page.</p>
-		<p>Tonal flag engravings help identify countries; hover or use the keyboard to see a larger sphere and the full country name. Two records without a flag pattern use letters. The sphere's color shows happiness. Brush the pointer past the marbles to gently nudge them; their size and color stay unchanged.</p>
+		<p>Tonal flag engravings help identify countries; hover or use the keyboard to see a larger sphere and the full country name. Two records without a flag pattern use letters. The sphere's color shows happiness. Sweep the cursor across the jar to bump the marbles. Faster movements send them farther in the direction you move. Their size and color stay unchanged.</p>
 		<p>Marble area grows linearly with the logarithm of GDP per capita, using a fixed ${GDP_DOMAIN[0].toLocaleString('en-US')}–${GDP_DOMAIN[1].toLocaleString('en-US')} PPP-dollar scale. Area is <strong>not</strong> directly proportional to GDP. Color follows a continuous Viridis scale from {HAPPINESS_DOMAIN[0]} (dark purple) to {HAPPINESS_DOMAIN[1]} (yellow) in life-evaluation points; the measure itself runs from 0 to 10.</p>
 		<p>A dashed outline means missing GDP ({missingGdp} countries); these receive a small marker size, not a zero value. Gray means missing life evaluation ({missingHappiness} countries). All values refer to the survey window ending in {year}, displayed as {windowLabel(year)}. Missing values are never carried forward from another window.</p>
 		<p>Keyboard: Tab into the jar once, use arrow keys to browse countries alphabetically, Home or End to jump, and Enter or Space to choose. Escape hides details. The country search provides a faster route to any country. Motion stops after each interaction and respects reduced-motion settings. Marble positions have no statistical meaning.</p>

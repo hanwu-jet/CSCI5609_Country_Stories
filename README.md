@@ -13,13 +13,13 @@ Open the website in a desktop browser. Search **India**, choose it, then click *
 
 - A quieter opening reveals one country before showing more analysis.
 - Marble area represents log GDP per capita; color represents life evaluation. Etched flag patterns help identify countries without introducing national colors.
-- Hover nudges, dragging, and stirring make the jar tactile; position and motion in the jar do not encode data.
+- Sweep across the jar to scatter marbles in the direction of travel. Faster sweeps send them farther and pass momentum to neighbors. Pause to read a country or drag to rearrange it. Position and motion do not encode data.
 - Country comparisons, exploratory trajectory clusters, factor glyphs, and Draw the Ending remain available.
 - Missing observations stay missing. Chart markers have fixed size; their positions encode values. Reduced-motion preferences skip the flights.
 
 ### Try the country survey
 
-On the jar page, choose **Take the Country survey** to see the gestures. **Start camera** requests camera access. Raise or lower an open palm to change the score, then hold a thumbs-up for 0.8 seconds to save. Open your hand again before the next answer. **Use slider instead** works without a camera.
+On the jar page, choose **Take the country survey** to see the gestures. **Start camera** requests camera access. Raise or lower an open palm to change the score, then hold a thumbs-up for 0.8 seconds to save. Open your hand again before the next answer. **Use slider instead** works without a camera.
 
 Each saved answer adds one point to your glyph. After five answers, choose one of the three closest country profiles to return to the jar. Hand tracking loads MediaPipe from jsDelivr and runs in the browser. The survey does not record video.
 
