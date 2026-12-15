@@ -17,6 +17,12 @@ Open the website in a desktop browser. Search **India**, choose it, then click *
 - Country comparisons, exploratory trajectory clusters, factor glyphs, and Draw the Ending remain available.
 - Missing observations stay missing. Chart markers have fixed size; their positions encode values. Reduced-motion preferences skip the flights.
 
+### Try the country survey
+
+On the jar page, choose **Take the Country survey** to see the gestures. **Start camera** requests camera access. Raise or lower an open palm to change the score, then hold a thumbs-up for 0.8 seconds to save. Open your hand again before the next answer. **Use slider instead** works without a camera.
+
+Each saved answer adds one point to your glyph. After five answers, choose one of the three closest country profiles to return to the jar. Hand tracking loads MediaPipe from jsDelivr and runs in the browser. The survey does not record video.
+
 ## Repository guide
 
 - `src/`: SvelteKit + D3 website, including Journey, Explorer, and bonus activities.

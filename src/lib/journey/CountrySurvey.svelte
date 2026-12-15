@@ -1,359 +1,341 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import type { Country, ExplorerData, Profile } from '../explorer/types';
+	import { onDestroy, tick } from 'svelte';
+	import type { ExplorerData } from '../explorer/types';
+	import { factors, matchCountries } from './countrySurvey';
+	import { createGestureInput, HOLD_MS } from './gestureInput';
+	import { startHandCamera } from './handCamera';
+	import GestureHint from './GestureHint.svelte';
 	import SurveyGlyph from './SurveyGlyph.svelte';
 
-	type Landmark = { x: number; y: number };
-	type HandResults = { multiHandLandmarks?: Landmark[][] };
-	type HandsInstance = {
-		setOptions: (options: Record<string, unknown>) => void;
-		onResults: (callback: (results: HandResults) => void) => void;
-		send: (input: { image: HTMLVideoElement }) => Promise<void>;
-		close: () => Promise<void>;
-	};
-	type HandsConstructor = new (options: { locateFile: (file: string) => string }) => HandsInstance;
+	let { open = $bindable(false), data = null, onselect }: {
+		open?: boolean;
+		data?: ExplorerData | null;
+		onselect?: (whrName: string) => void;
+	} = $props();
 
-	let { open = $bindable(false), data = null, onselect }: { open?: boolean; data?: ExplorerData | null; onselect?: (whrName: string) => void } = $props();
 	let dialog: HTMLDialogElement;
-	let video: HTMLVideoElement;
+	let video = $state<HTMLVideoElement>();
+	let mode = $state<'hint' | 'requesting' | 'camera' | 'manual' | 'results'>('hint');
 	let score = $state(5);
-	let questionIndex = $state(0);
 	let answers = $state<number[]>([]);
-	let completed = $state(false);
-	let cameraReady = $state(false);
-	let recording = $state(false);
-	let detecting = $state(false);
-	let status = $state('Allow camera access to answer with your hand.');
+	let reviewing = $state(false);
+	let status = $state('');
 	let error = $state('');
-	let stream: MediaStream | null = null;
-	let recorder: MediaRecorder | null = null;
-	let hands: HandsInstance | null = null;
-	let animationFrame = 0;
-	let lastHandY: number | null = null;
-	let smoothedHandY: number | null = null;
-	let lastAdjustment = 0;
-	let thumbsUpSince: number | null = null;
-	let saveArmed = true;
-	let lastSaved = 0;
-	let scriptPromise: Promise<void> | null = null;
-	const questions = [
-		'How important is it to you to have people you can count on in times of trouble?',
-		'How important is it to you to have the freedom to choose what you do with your life?',
-		'How important is it to you to give to others, such as donating to charity?',
-		'How important is it to you to live in a country where government and business are free of corruption?',
-		'How important is it to you to be healthy enough to do the things people your age normally can?'
-	];
-	const factors: { key: keyof Profile; label: string; color: string }[] = [
-		{ key: 'c_social', label: 'Social support', color: '#16A18F' },
-		{ key: 'c_freedom', label: 'Freedom', color: '#D99A1E' },
-		{ key: 'c_generosity', label: 'Generosity', color: '#EB6834' },
-		{ key: 'c_trust', label: 'Low corruption', color: '#8A79BD' },
-		{ key: 'c_health', label: 'Healthy life', color: '#7BBF35' }
-	];
-	let maxima = $derived(factors.map((factor) => Math.max(0, ...(data?.countries.map((country) => country.avg?.[factor.key] ?? 0) ?? [0]))));
-	let surveyValues = $derived(answers.map((answer, index) => (maxima[index] ?? 0) * answer / 10));
-	let recommendations = $derived.by(() => {
-		if (!data || !completed || answers.length !== factors.length) return [] as { country: Country; values: (number | null)[]; distance: number }[];
-		return data.countries.map((country) => {
-			const values = factors.map((factor) => country.avg?.[factor.key] ?? null);
-			const normalized = values
-				.map((value, index) => value == null || maxima[index] <= 0 ? null : value / maxima[index])
-				.filter((value): value is number => value != null);
-			if (normalized.length !== factors.length) return null;
-			const distance = Math.sqrt(normalized.reduce((sum: number, value, index) => sum + (value - answers[index] / 10) ** 2, 0) / factors.length);
-			return { country, values, distance };
-		}).filter((match): match is { country: Country; values: (number | null)[]; distance: number } => match !== null)
-			.sort((a, b) => a.distance - b.distance || a.country.name.localeCompare(b.country.name))
-			.slice(0, 3);
-	});
+	let hold = $state(0);
+	let announcement = $state('');
+	let stopCamera: (() => void) | undefined;
+	let input = createGestureInput();
 
-	const HANDS_SCRIPT = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js';
-	const HANDS_ASSETS = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/';
+	const question = $derived(factors[answers.length]);
+	const matches = $derived(mode === 'results' && data ? matchCountries(data.countries, answers) : []);
 
-	function loadHandsScript() {
-		if (scriptPromise) return scriptPromise;
-		if ((window as Window & { Hands?: HandsConstructor }).Hands) return Promise.resolve();
-		scriptPromise = new Promise((resolve, reject) => {
-			const script = document.createElement('script');
-			script.src = HANDS_SCRIPT;
-			script.async = true;
-			script.onload = () => resolve();
-			script.onerror = () => reject(new Error('The hand-tracking model could not be loaded.'));
-			document.head.appendChild(script);
-		});
-		return scriptPromise;
+	function releaseCamera() {
+		stopCamera?.();
+		stopCamera = undefined;
+		hold = 0;
 	}
 
-	function isThumbsUp(hand: Landmark[]) {
-		const curledFingers = [[8, 6], [12, 10], [16, 14], [20, 18]]
-			.filter(([tip, pip]) => (hand[tip]?.y ?? 0) > (hand[pip]?.y ?? 0)).length;
-		const thumbRaised = (hand[4]?.y ?? 1) < (hand[0]?.y ?? 0) - 0.05;
-		return curledFingers >= 3 && thumbRaised;
+	function useSlider() {
+		releaseCamera();
+		mode = 'manual';
 	}
 
 	function saveAnswer() {
-		if (completed) {
-			closeSurvey();
+		if (!question || (mode !== 'manual' && mode !== 'camera')) return;
+		announcement = `${question.label} saved, ${score} out of 10.`;
+		answers = [...answers, score];
+		if (answers.length === factors.length) {
+			releaseCamera();
+			mode = 'results';
 			return;
 		}
-		answers = [...answers, Number(score)];
-		if (questionIndex === questions.length - 1) {
-			completed = true;
-			status = 'All four answers saved.';
-			return;
-		}
-		questionIndex += 1;
 		score = 5;
-		lastHandY = null;
-		smoothedHandY = null;
-		status = 'Answer saved. Release the thumbs-up, then raise or lower your hand for the next question.';
+		hold = 0;
+		input.saved();
+		status = 'Open your hand to continue';
 	}
 
-	function updateFromHand(results: HandResults) {
-		const hand = results.multiHandLandmarks?.[0];
-		if (!hand) {
-			lastHandY = null;
-			thumbsUpSince = null;
-			saveArmed = true;
-			return;
-		}
-		if (completed) return;
-		const thumbsUp = isThumbsUp(hand);
-		const now = performance.now();
-		if (thumbsUp) {
-			if (!saveArmed) {
-				status = 'Answer saved. Release the thumbs-up before continuing.';
-				return;
-			}
-			thumbsUpSince ??= now;
-			if (now - thumbsUpSince >= 800 && now - lastSaved > 1200) {
-				lastSaved = now;
-				saveArmed = false;
-				thumbsUpSince = null;
-				saveAnswer();
-			} else {
-				status = 'Hold thumbs-up to save…';
-			}
-			return;
-		}
-		thumbsUpSince = null;
-		saveArmed = true;
-		const handY = hand[0]?.y ?? 0.5;
-		smoothedHandY = smoothedHandY === null ? handY : smoothedHandY * 0.8 + handY * 0.2;
-		if (lastHandY === null) {
-			lastHandY = smoothedHandY;
-			status = 'Raise or lower your hand to move the slider.';
-			return;
-		}
-		const delta = smoothedHandY - lastHandY;
-		if (Math.abs(delta) > 0.018 && now - lastAdjustment > 180) {
-			const direction = delta < 0 ? 1 : -1;
-			score = Math.max(0, Math.min(10, score + direction));
-			lastAdjustment = now;
-			status = direction > 0 ? 'Hand raised · slider moved up.' : 'Hand lowered · slider moved down.';
-			lastHandY = smoothedHandY;
-		}
-	}
-
-	async function detect() {
-		if (!video || !hands || !cameraReady) return;
-		if (!detecting && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-			detecting = true;
-			try {
-				await hands.send({ image: video });
-			} catch {
-				status = 'Hand tracking paused. The slider still works manually.';
-			} finally {
-				detecting = false;
-			}
-		}
-		animationFrame = requestAnimationFrame(detect);
-	}
-
-	async function startCamera() {
-		if (stream) return;
+	function startCamera() {
+		if (mode !== 'hint') return;
+		mode = 'requesting';
 		error = '';
-		try {
-			if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is not available in this browser.');
-			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
-			video.srcObject = stream;
-			await video.play();
-			cameraReady = true;
-			status = 'Starting hand tracking…';
-
-			if (typeof MediaRecorder !== 'undefined') {
-				recorder = new MediaRecorder(stream);
-				recorder.start();
-				recording = true;
+		input = createGestureInput();
+		stopCamera = startHandCamera({
+			async preview() {
+				mode = 'camera';
+				status = 'Starting hand tracking…';
+				await tick();
+				if (!video) throw new Error('The camera preview was closed.');
+				return video;
+			},
+			onHand(hand) {
+				const reading = input.read(hand, performance.now());
+				hold = reading.kind === 'hold' ? reading.progress : 0;
+				switch (reading.kind) {
+					case 'no-hand': status = 'Show one hand'; break;
+					case 'release': status = 'Open your hand to continue'; break;
+					case 'hold': status = 'Hold to save…'; break;
+					case 'save': saveAnswer(); break;
+					case 'move':
+						score = Math.max(0, Math.min(10, score + reading.step));
+						status = 'Hand detected';
+						break;
+				}
+			},
+			onError(message) {
+				error = message;
+				useSlider();
 			}
-
-			await loadHandsScript();
-			const Hands = (window as Window & { Hands?: HandsConstructor }).Hands;
-			if (!Hands) throw new Error('Hand tracking is not available right now.');
-			hands = new Hands({ locateFile: (file) => `${HANDS_ASSETS}${file}` });
-			hands.setOptions({ maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.65, minTrackingConfidence: 0.6 });
-			hands.onResults(updateFromHand);
-			animationFrame = requestAnimationFrame(detect);
-		} catch (cause) {
-			const errorName = cause && typeof cause === 'object' && 'name' in cause ? String(cause.name) : '';
-			error = errorName === 'NotAllowedError'
-				? 'Camera permission was blocked. Allow camera access for this site, then close and reopen the survey. Camera access also requires localhost or HTTPS.'
-				: errorName === 'NotFoundError'
-					? 'No camera was found on this device.'
-					: cause instanceof Error ? cause.message : 'Camera access was not available.';
-			status = 'Use the slider below to answer manually.';
-			stopCamera();
-		}
-	}
-
-	function stopCamera() {
-		if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animationFrame);
-		animationFrame = 0;
-		if (recorder?.state === 'recording') recorder.stop();
-		recorder = null;
-		recording = false;
-		stream?.getTracks().forEach((track) => track.stop());
-		stream = null;
-		cameraReady = false;
-		hands?.close().catch(() => {});
-		hands = null;
-		lastHandY = null;
-		smoothedHandY = null;
-	}
-
-	function closeSurvey() {
-		if (dialog?.open) dialog.close();
-		open = false;
-		stopCamera();
+		});
 	}
 
 	function resetSurvey() {
-		questionIndex = 0;
+		releaseCamera();
 		answers = [];
-		completed = false;
+		reviewing = false;
 		score = 5;
-		lastHandY = null;
-		smoothedHandY = null;
-		saveArmed = true;
-		thumbsUpSince = null;
-		status = 'Raise or lower your hand to answer the first question.';
+		error = status = announcement = '';
+		mode = 'hint';
 	}
 
-	function selectRecommendation(whrName: string) {
+	function closeSurvey() {
+		releaseCamera();
+		open = false;
+		if (dialog?.open) dialog.close();
+	}
+
+	function choose(whrName: string) {
 		onselect?.(whrName);
 		closeSurvey();
 	}
 
 	$effect(() => {
 		if (open && dialog && !dialog.open) {
+			resetSurvey();
 			dialog.showModal();
-			startCamera();
 		} else if (!open && dialog?.open) {
 			closeSurvey();
 		}
 	});
 
-	onDestroy(stopCamera);
+	onDestroy(releaseCamera);
 </script>
 
-<dialog bind:this={dialog} onclose={() => { open = false; stopCamera(); }} aria-labelledby="country-survey-title">
-	<div class="survey-top">
-		<div><p class="eyebrow">CAMERA SURVEY · {completed ? 'COMPLETE' : `QUESTION ${questionIndex + 1} OF ${questions.length}`}</p><h2 id="country-survey-title">Country happiness factors</h2></div>
-		<button class="close" aria-label="Close country survey" onclick={closeSurvey}>×</button>
-	</div>
-	<div class="survey-grid">
-		<div class="camera-card">
-			<video bind:this={video} autoplay muted playsinline aria-label="Camera preview for hand tracking"></video>
-			{#if !cameraReady}<div class="camera-placeholder"><span aria-hidden="true">◌</span><p>Camera preview will appear here.</p></div>{/if}
-			{#if recording}<span class="recording"><i></i> Recording</span>{/if}
+{#snippet cameraIcon()}
+	<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+		<path d="M8 7l2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
+		<circle cx="12" cy="13" r="4" />
+	</svg>
+{/snippet}
+
+<dialog bind:this={dialog} onclose={closeSurvey} aria-labelledby="country-survey-title" class:intro={mode === 'hint' || mode === 'requesting'}>
+	<button class="close" aria-label="Close country survey" onclick={closeSurvey}>
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l12 12M16 4 4 16" /></svg>
+	</button>
+	{#if mode === 'hint' || mode === 'requesting'}
+		<div class="welcome">
+			<h2 id="country-survey-title">What matters <em>to you?</em></h2>
+			<p class="subtitle">Rate five factors from 0 to 10 to find countries with a similar profile.</p>
+			<GestureHint />
+			<div class="start-actions">
+				<button class="primary" onclick={startCamera} disabled={mode === 'requesting'}>
+					{@render cameraIcon()}
+					{mode === 'requesting' ? 'Waiting for permission…' : 'Start camera'}
+				</button>
+				<button class="secondary" onclick={useSlider}>Use slider instead</button>
+			</div>
+			<p class="privacy" role="status">
+				{mode === 'requesting' ? 'Allow camera access in your browser or continue with the slider.' : 'Hand tracking runs in your browser. No video is recorded.'}
+			</p>
 		</div>
-		<div class="survey-controls">
-			{#if completed}
-				<p class="prompt">Your four answers are saved for this session.</p>
-				<div class="results-grid">
-					<div class="result-glyph">
-						<h3>Your fingerprint</h3>
-						<SurveyGlyph values={surveyValues} {maxima} ariaLabel="Your survey factor fingerprint" />
-						<p>Longer spokes represent stronger contributions in your answers.</p>
-					</div>
-					<div class="recommendations">
-						<h3>Similar country fingerprints</h3>
-						{#each recommendations as recommendation, index (recommendation.country.whrName)}
-							<button class="recommendation" onclick={() => selectRecommendation(recommendation.country.whrName)} aria-label={`Select ${recommendation.country.name}`}>
-								<div><strong>{index + 1}. {recommendation.country.name}</strong><span>{Math.round((1 - recommendation.distance) * 100)}% factor match</span></div>
-								<SurveyGlyph values={recommendation.values} {maxima} ariaLabel={`${recommendation.country.name} factor fingerprint`} />
-							</button>
+	{:else}
+		<div class="survey-grid">
+			<div class="controls">
+				{#if mode === 'results'}
+					<div class="results">
+						<p class="eyebrow">All {factors.length} answers saved</p>
+						<h2 id="country-survey-title" aria-live="polite">{reviewing ? 'Your answers' : 'Your closest matches'}</h2>
+						{#if reviewing}
+							<dl>
+								{#each factors as factor, i (factor.key)}
+									<div>
+										<dt>{factor.question}</dt>
+										<dd style:color={factor.ink}>{answers[i]} / 10</dd>
+									</div>
+								{/each}
+							</dl>
 						{:else}
-							<p class="empty-results">Country factor data is unavailable for this answer set.</p>
-						{/each}
+							<p class="summary">Choose a country to follow its story.</p>
+							<div class="matches">
+								{#each matches as match (match.country.whrName)}
+									<button class="match" onclick={() => choose(match.country.whrName)} aria-label={`Select ${match.country.name}`}>
+										<SurveyGlyph compact scores={match.scores} ariaLabel={match.country.name + ' factor profile'} />
+										<span><strong>{match.country.name}</strong>{Math.round((1 - match.distance) * 100)}% factor match</span>
+										<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6" /></svg>
+									</button>
+								{:else}
+									<p class="summary">No complete country profiles are available.</p>
+								{/each}
+							</div>
+							<p class="note">We compare your scores with normalized World Happiness Report factors. Similarity alone cannot predict your happiness.</p>
+						{/if}
+						<div class="result-actions">
+							<button class="secondary" onclick={() => reviewing = !reviewing}>{reviewing ? 'Back to matches' : 'Review answers'}</button>
+							<button class="secondary" onclick={resetSurvey}>Take it again</button>
+						</div>
 					</div>
-				</div>
-				<p class="matching-note">Matches compare the shape of your four answers with each country’s normalized World Happiness Report factor profile. They are similarity clues, not predictions about individual happiness.</p>
-				<div class="answer-summary">{#each questions as question, index}<div><span>{question}</span><strong>{answers[index]} / 10</strong></div>{/each}</div>
-				<button class="finish" onclick={resetSurvey}>Take it again</button>
-			{:else}
-				<p class="question">{questions[questionIndex]}</p>
-				<p class="prompt">Raise your hand to move toward 10. Lower it to move toward 0. Hold a thumbs-up to save this answer.</p>
-				<div class="score-display" aria-live="polite"><strong>{score}</strong><span>/ 10</span></div>
-				<label for="country-survey-score">Your answer</label>
-				<input id="country-survey-score" type="range" min="0" max="10" step="1" bind:value={score} />
-				<div class="range-labels"><span>Not at all</span><span>A great deal</span></div>
-				<p class="status" aria-live="polite">{status}</p>
-				{#if error}<p class="error" role="alert">{error}</p>{/if}
-				<button class="finish" onclick={saveAnswer}>Save manually</button>
-			{/if}
+				{:else}
+					<div class="answer-panel" class:camera={mode === 'camera'} style:--color={question.color} style:--ink={question.ink}>
+						<p class="eyebrow">Question {answers.length + 1} of {factors.length}<span>{question.label}</span></p>
+						<h2 class="question" id="country-survey-title" aria-live="polite">{question.question}</h2>
+						{#if mode === 'camera'}
+							<div class="preview">
+								<video bind:this={video} autoplay muted playsinline aria-label="Camera preview for hand tracking"></video>
+								<span class="status" role="status">
+									{#if hold}
+										<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke-width="2.5" aria-hidden="true">
+											<circle stroke="#ffffff59" cx="10" cy="10" r="8" />
+											<circle stroke="#83ecd1" cx="10" cy="10" r="8" pathLength="1" stroke-dasharray={`${hold} 1`} transform="rotate(-90 10 10)" />
+										</svg>
+									{/if}
+									{status}
+								</span>
+							</div>
+							<p class="hint">Move your hand up or down. Hold a thumbs-up for {HOLD_MS / 1000} s to save.</p>
+						{:else if error}
+							<p class="error" role="alert">{error}</p>
+						{/if}
+						<div class="rating">
+							<label for="country-survey-score">Your score</label>
+							<output for="country-survey-score">{score}<small> / 10</small></output>
+						</div>
+						<input id="country-survey-score" type="range" min="0" max="10" step="1" bind:value={score} aria-describedby="country-survey-title" style:--percent={score * 10 + '%'} />
+						<div class="range-labels"><span>0 · Not at all</span><span>10 · A great deal</span></div>
+						<div class="actions">
+							{#if mode === 'camera'}
+								<button class="secondary" onclick={useSlider}>Turn off camera</button>
+							{:else}
+								<button class="secondary" onclick={() => mode = 'hint'}>{@render cameraIcon()} Use camera</button>
+							{/if}
+							<button class="primary" onclick={saveAnswer}>Save answer
+								<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6" /></svg>
+							</button>
+						</div>
+					</div>
+				{/if}
+			</div>
+			<aside aria-label="Your answers">
+				<h3>Your glyph</h3>
+				<SurveyGlyph scores={answers} />
+				<p class="caption">
+					{#if !answers.length}Save an answer to add your first point.
+					{:else}Higher scores sit farther from the center.{/if}
+				</p>
+				<span class="visually-hidden" role="status">{announcement}</span>
+			</aside>
 		</div>
-	</div>
-	{#if !completed}<div class="instructions"><strong>How to answer</strong><ol><li>Keep one hand visible in the camera preview.</li><li>Raise or lower your open hand to adjust the 0–10 slider.</li><li>Hold a thumbs-up for a moment to save and continue.</li><li>Release the thumbs-up before answering the next question.</li></ol></div>{/if}
-	<p class="privacy">The recording stays in this browser session and is discarded when you close the survey.</p>
+	{/if}
 </dialog>
 
 <style>
-	dialog { width: min(760px, calc(100% - 28px)); border: 0; border-radius: 20px; padding: 0; color: #173847; box-shadow: 0 24px 80px #15334445; }
-	dialog::backdrop { background: #0c273b99; backdrop-filter: blur(4px); }
-	.survey-top { display: flex; justify-content: space-between; gap: 20px; padding: 25px 28px 18px; border-bottom: 1px solid #dfeaec; }
-	.eyebrow { margin: 0 0 7px; color: #177f73; font: 700 11px/1.2 Arial, sans-serif; letter-spacing: 1.4px; }
-	h2 { margin: 0; font: normal 31px/1.1 Georgia, serif; }
-	.close { border: 0; background: transparent; color: #668492; font-size: 30px; line-height: 1; cursor: pointer; }
-	.survey-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 24px 28px 18px; }
-	.camera-card { position: relative; min-height: 260px; overflow: hidden; border-radius: 14px; background: #102c3a; }
-	video { display: block; width: 100%; height: 100%; min-height: 260px; object-fit: cover; transform: scaleX(-1); }
-	.camera-placeholder { position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; padding: 20px; text-align: center; color: #c4dce2; }
-	.camera-placeholder span { font-size: 40px; }
-	.camera-placeholder p { margin: 0; font: 14px/1.4 Arial, sans-serif; }
-	.recording { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 20px; background: #102c3acc; color: #fff; font: 700 11px Arial, sans-serif; }
-	.recording i { width: 8px; height: 8px; border-radius: 50%; background: #f07d70; }
-	.survey-controls { display: flex; flex-direction: column; justify-content: center; }
-	.prompt { margin: 0 0 22px; color: #58737d; font: 16px/1.5 Arial, sans-serif; }
-	.score-display { display: flex; align-items: baseline; gap: 7px; margin-bottom: 20px; color: #177f73; }
-	.score-display strong { font: 700 64px/1 Georgia, serif; }
-	.score-display span { color: #78919a; font: 18px Arial, sans-serif; }
-	.question { margin: 0 0 13px; color: #173847; font: 700 21px/1.3 Georgia, serif; }
-	label { margin-bottom: 9px; color: #52717c; font: 700 12px Arial, sans-serif; text-transform: uppercase; letter-spacing: .8px; }
-	input[type='range'] { width: 100%; accent-color: #177f73; cursor: pointer; }
-	.range-labels { display: flex; justify-content: space-between; color: #8299a1; font: 12px Arial, sans-serif; }
-	.status { min-height: 42px; margin: 22px 0 0; color: #53747e; font: 13px/1.5 Arial, sans-serif; }
-	.error { margin: 0; color: #a74f45; font: 12px/1.4 Arial, sans-serif; }
-	.finish { align-self: flex-start; margin-top: 18px; border: 0; border-radius: 7px; padding: 11px 16px; background: #177f73; color: #fff; font: 700 13px Arial, sans-serif; cursor: pointer; }
-	.instructions { margin: 0 28px 18px; border-radius: 10px; padding: 13px 16px; background: #eef6f5; color: #52717c; font: 12px/1.5 Arial, sans-serif; }
-	.instructions strong { color: #177f73; }
-	.instructions ol { margin: 6px 0 0; padding-left: 18px; }
-	.answer-summary { display: grid; gap: 8px; max-height: 230px; overflow: auto; }
-	.answer-summary div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e1ecec; padding: 8px 0; color: #58737d; font: 12px/1.35 Arial, sans-serif; }
-	.answer-summary strong { flex: 0 0 auto; color: #177f73; }
-	.results-grid { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px; margin: 4px 0 13px; }
-	.result-glyph { display: flex; flex-direction: column; align-items: center; text-align: center; }
-	.result-glyph h3, .recommendations h3 { margin: 0 0 8px; color: #173847; font: 700 14px/1.3 Arial, sans-serif; }
-	.result-glyph p { margin: 5px 0 0; color: #8299a1; font: 10px/1.35 Arial, sans-serif; }
-	.recommendations { min-width: 0; }
-	.recommendation { display: grid; grid-template-columns: minmax(0, 1fr) 67px; align-items: center; width: 100%; gap: 8px; border: 0; border-top: 1px solid #e1ecec; padding: 6px 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-	.recommendation:hover { background: #f0f8f6; }
-	.recommendation div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-	.recommendation strong { overflow: hidden; color: #315b68; font: 700 12px/1.3 Arial, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
-	.recommendation span { color: #8299a1; font: 10px Arial, sans-serif; }
-	.recommendation :global(svg) { width: 67px; }
-	.empty-results, .matching-note { color: #718891; font: 11px/1.45 Arial, sans-serif; }
-	.matching-note { margin: 0 0 12px; }
-	.privacy { margin: 0; padding: 0 28px 22px; color: #8aa0a7; font: 11px/1.4 Arial, sans-serif; }
-	@media (max-width: 650px) { .survey-grid { grid-template-columns: 1fr; padding: 18px; } .survey-top { padding: 20px 18px 15px; } .privacy { padding: 0 18px 18px; } .camera-card, video { min-height: 210px; } h2 { font-size: 26px; } .results-grid { grid-template-columns: 1fr; } .result-glyph { align-items: flex-start; text-align: left; } }
+	dialog {
+		width: min(910px, calc(100vw - 36px)); max-width: none; max-height: calc(100svh - 28px);
+		padding: 0; border: 0; border-radius: 24px; color: #17394a; background: white;
+		font: 15px/1.45 Arial, Helvetica, sans-serif; box-shadow: 0 22px 90px #112f3f44;
+	}
+	dialog::backdrop { background: #122f40a1; backdrop-filter: blur(5px); }
+	dialog.intro { width: min(706px, calc(100vw - 36px)); }
+	h2, h3, p { margin: 0; }
+	dialog button {
+		display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+		border: none; padding: 0; background: none; cursor: pointer; color: inherit;
+		font: 600 14px/1.3 Arial, sans-serif; transition: background .16s, color .16s;
+	}
+	dialog .close { position: absolute; right: 15px; top: 15px; width: 34px; height: 34px; border-radius: 50%; color: #56727f; z-index: 1; }
+	.close svg { width: 19px; height: 19px; }
+	.close:hover { background: #17394a0d; color: #17394a; }
+	dialog .primary { min-height: 44px; padding: 10px 20px; background: #116f70; color: #fff; border-radius: 30px; }
+	.primary:enabled:hover { background: #0b585a; }
+	dialog .secondary { min-height: 40px; color: #43626e; font-weight: 500; }
+	.secondary:hover { color: #087e84; text-decoration: underline; text-underline-offset: 4px; }
+	.welcome { padding: 38px 36px 25px; text-align: center; }
+	h2 { font: 400 34px/1.13 Georgia, 'Times New Roman', serif; letter-spacing: -.8px; }
+	.welcome h2 { font-size: clamp(32px, 5.3svh, 42px); letter-spacing: -1.15px; }
+	em { color: #087e84; }
+	.subtitle { margin: 10px auto 24px; color: #516c77; }
+	.start-actions { display: flex; justify-content: center; align-items: center; gap: 26px; margin-top: 25px; }
+	.start-actions .primary { min-width: 164px; }
+	.privacy { font-size: 12px; color: #617883; margin-top: 13px; }
+	.survey-grid { display: grid; grid-template-columns: 1.12fr 1fr; min-height: min(520px, calc(100svh - 32px)); }
+	.controls { display: flex; flex-direction: column; justify-content: center; padding: 32px clamp(26px, 4vw, 46px); min-width: 0; }
+	.answer-panel { display: flex; flex-direction: column; }
+	.eyebrow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font: bold 11px/1.4 Arial, sans-serif; letter-spacing: 1.4px; color: #4e6e79; text-transform: uppercase; }
+	.eyebrow span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+	.eyebrow span::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--color); }
+	.question { margin: 16px 0 0; font-size: clamp(23px, 3.1vw, 29px); line-height: 1.25; min-height: 5em; text-wrap: pretty; letter-spacing: -.45px; }
+	.camera .question { margin: 10px 0 16px; font-size: clamp(19px, 2.45vw, 23px); min-height: 0; }
+	.preview { position: relative; border-radius: 14px; height: clamp(166px, 27svh, 245px); background: #183746; overflow: hidden; }
+	video { display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+	.status { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 7px; min-height: 30px; border-radius: 22px; color: #fff; background: #122f40dc; padding: 5px 11px; font: 13px/1.3 Arial, sans-serif; }
+	.error { margin: 12px 0 0; color: #99411c; font-size: 13px; }
+	.hint, .note, .caption, .range-labels { color: #566f7a; font-size: 13px; }
+	.hint { margin-top: 10px; }
+	.rating, .range-labels, .actions { display: flex; justify-content: space-between; align-items: center; }
+	.rating { margin: 18px 0 6px; font-size: 15px; color: #486571; }
+	.rating output { color: var(--ink); font: 400 44px/1 Georgia, serif; font-variant-numeric: tabular-nums; }
+	.rating small { font: 16px/1 Arial, sans-serif; color: #58707a; }
+	.camera .rating { margin: 12px 0 4px; }
+	.camera output { font-size: 32px; }
+	input[type='range'] {
+		appearance: none; display: block; width: 100%; height: 26px; cursor: pointer; margin: 0;
+		background: linear-gradient(to right, var(--color) var(--percent), #dfe8ea var(--percent)) center / 100% 5px no-repeat;
+	}
+	input[type='range']::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; border: 3px solid #fff; border-radius: 100%; background: var(--color); box-shadow: 0 0 0 1px var(--color), 0 2px 6px #25455726; }
+	input[type='range']::-moz-range-thumb { width: 15px; height: 15px; border: 3px solid #fff; border-radius: 100%; background: var(--color); box-shadow: 0 0 0 1px var(--color); }
+	.range-labels { margin-top: 4px; }
+	.actions { margin-top: 38px; gap: 8px; }
+	.camera .actions { margin-top: 20px; }
+	aside {
+		display: flex; flex-direction: column; align-items: center; justify-content: center;
+		background: radial-gradient(ellipse at center, #fbfefe 10%, #edf6f6); text-align: center;
+		padding: 42px 18px 32px; gap: 16px; min-width: 0;
+	}
+	aside h3 { font: 400 26px/1.25 Georgia, serif; letter-spacing: -.35px; }
+	aside :global(svg) { width: min(100%, 375px); }
+	.visually-hidden { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+	.results .eyebrow { color: #177f73; }
+	.results h2 { margin: 10px 0 5px; font-size: clamp(28px, 3.5vw, 34px); }
+	.summary { color: #526e78; font-size: 14px; }
+	.matches { margin: 18px 0 14px; }
+	dialog .match { display: grid; grid-template-columns: 60px minmax(0,1fr) 20px; gap: 14px; width: 100%; padding: 8px 6px; text-align: left; border-top: 1px solid #dfeaec; color: #58707a; font: 13px/1.35 Arial, sans-serif; }
+	.match:hover { background: #f3f9f9; }
+	.match strong { display: block; margin-bottom: 3px; color: #17394a; font: 400 20px/1.15 Georgia, serif; }
+	.match:last-child { border-bottom: 1px solid #dfeaec; }
+	dl { margin: 18px 0 0; }
+	dl div { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 17px; border-top: 1px solid #dfeaec; padding: 10px 0; }
+	dt { font: 13px/1.45 Arial, sans-serif; color: #365361; }
+	dd { margin: 0; font: bold 14px/1.3 Arial, sans-serif; }
+	.result-actions { display: flex; justify-content: space-between; gap: 12px; }
+	.results .secondary { margin-top: 10px; text-decoration: underline; text-underline-offset: 4px; }
+	@media (max-width: 830px) {
+		.controls { padding: 30px 24px; }
+		aside { padding: 42px 10px 32px; }
+		dialog .primary { padding: 10px 16px; }
+		.eyebrow { letter-spacing: 1px; }
+	}
+	@media (max-height: 680px) {
+		.controls { padding-block: 20px; }
+		.welcome { padding-block: 26px 18px; }
+		.start-actions { margin-top: 18px; }
+		.camera .actions { margin-top: 12px; }
+		.camera .question { font-size: 19px; }
+		aside { gap: 10px; padding-block: 28px 20px; }
+	}
+	@media (max-width: 650px) {
+		.survey-grid { grid-template-columns: 1fr; }
+		.welcome { padding-inline: 14px; }
+		.start-actions, .actions { flex-wrap: wrap; gap: 8px 16px; }
+		.controls { padding: 42px 20px 24px; }
+		aside { padding: 22px; }
+	}
 </style>
