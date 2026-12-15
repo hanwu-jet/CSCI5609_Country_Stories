@@ -21,9 +21,6 @@
 	let hovered = $state<string | null>(null);
 	let focused = $state<string | null>(null);
 	let reducedMotion = $state(false);
-	let stirring = $state(false);
-	let layoutVersion = $state(0);
-	let announcement = $state('');
 	let usingPointer = false;
 	let simulation: d3.Simulation<JarMarble, undefined> | null = null;
 	let stopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -61,7 +58,6 @@
 				publish();
 			}
 		}
-		stirring = false;
 	}
 	function wake(duration: number, alpha = 0.35) {
 		if (!simulation) return;
@@ -87,7 +83,7 @@
 		lastNudged.clear();
 		if (!reducedMotion) {
 			for (const node of next) {
-				const previous = layoutVersion ? old.get(node.id) : null;
+				const previous = old.get(node.id);
 				node.x = previous?.x ?? node.x;
 				node.y = previous?.y ?? node.y - 2;
 				constrainMarble(node);
@@ -104,12 +100,11 @@
 				publish();
 			});
 		if (!reducedMotion) {
-			stirring = layoutVersion > 0;
-			wake(layoutVersion ? 1050 : 280, layoutVersion ? 0.8 : 0.18);
+			wake(280, 0.18);
 		}
 	}
 	$effect(() => {
-		const next = createJarLayout(countries, year, 5609 + layoutVersion * 1013);
+		const next = createJarLayout(countries, year);
 		untrack(() => install(next));
 	});
 	onMount(() => {
@@ -120,12 +115,6 @@
 		return () => query.removeEventListener('change', update);
 	});
 	onDestroy(() => { stop(); simulation?.on('tick', null); });
-	function stir() {
-		hovered = null;
-		focused = null;
-		layoutVersion += 1;
-		announcement = 'The jar has been stirred. Every country keeps the same size and color; only its position changes.';
-	}
 	function localPoint(event: PointerEvent) {
 		const matrix = svg?.getScreenCTM();
 		return matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()) : null;
@@ -298,7 +287,6 @@
 				<small>{windowLabel(year)} survey window</small>
 			</div>
 		{/if}
-		<button class="stir" onclick={stir} disabled={countries.length < 2} aria-label="Stir the jar and rearrange country marbles">{stirring ? 'Stir again' : 'Stir the jar'}</button>
 	</div>
 	<div class="jar-legend" id={`${uid}-legend`}>
 		<span class="size-key" aria-hidden="true"><i></i><i></i></span><span>Size: GDP (log)</span>
@@ -308,13 +296,12 @@
 	<p class="move-hint">Hover to meet a country. Click to follow its story.</p>
 	<details class="jar-method">
 		<summary>How to read and move the marbles</summary>
-		<p>One marble per country; {countries.length} countries remain in the jar, including those with missing data. Click or tap to choose. Drag with a mouse, or drag sideways on touch screens; vertical swipes scroll the page. Stir rearranges positions without changing any values.</p>
+		<p>One marble per country; {countries.length} countries remain in the jar, including those with missing data. Click or tap to choose. Drag with a mouse, or drag sideways on touch screens; vertical swipes scroll the page.</p>
 		<p>Tonal flag engravings help identify countries; hover or use the keyboard to see a larger sphere and the full country name. Two records without a flag pattern use letters. The sphere's color shows happiness. Brush the pointer past the marbles to gently nudge them; their size and color stay unchanged.</p>
 		<p>Marble area grows linearly with the logarithm of GDP per capita, using a fixed ${GDP_DOMAIN[0].toLocaleString('en-US')}–${GDP_DOMAIN[1].toLocaleString('en-US')} PPP-dollar scale. Area is <strong>not</strong> directly proportional to GDP. Color follows a continuous Viridis scale from {HAPPINESS_DOMAIN[0]} (dark purple) to {HAPPINESS_DOMAIN[1]} (yellow) in life-evaluation points; the measure itself runs from 0 to 10.</p>
 		<p>A dashed outline means missing GDP ({missingGdp} countries); these receive a small marker size, not a zero value. Gray means missing life evaluation ({missingHappiness} countries). All values refer to the survey window ending in {year}, displayed as {windowLabel(year)}. Missing values are never carried forward from another window.</p>
 		<p>Keyboard: Tab into the jar once, use arrow keys to browse countries alphabetically, Home or End to jump, and Enter or Space to choose. Escape hides details. The country search provides a faster route to any country. Motion stops after each interaction and respects reduced-motion settings. Marble positions have no statistical meaning.</p>
 	</details>
-	<p class="sr-only" role="status" aria-live="polite">{announcement}</p>
 </div>
 
 <style>
@@ -331,10 +318,7 @@
 	.marble-tooltip strong { display: block; font-size: 17px; line-height: 1.25; color: #17374c; }
 	.marble-tooltip span { display: block; font-size: 14px; line-height: 1.55; color: #506c7e; white-space: nowrap; font-variant-numeric: tabular-nums; }
 	.marble-tooltip small { display: block; font-size: 12px; line-height: 1.5; color: #91a4b0; margin-top: 4px; }
-	.stir { position: absolute; top: 8%; right: 4%; padding: 8px 12px; border: 1px solid #d2e2e8; border-radius: 20px; background: #ffffffd9; color: #668492; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px #244b6104; }
-	.stir:hover:not(:disabled) { color: #18394e; background: white; border-color: #9db9c6; }
-	.stir:disabled { opacity: .45; cursor: default; }
-	.stir:focus-visible, summary:focus-visible { outline: 2px solid #3d8890; outline-offset: 4px; }
+	summary:focus-visible { outline: 2px solid #3d8890; outline-offset: 4px; }
 	.jar-legend { display: flex; align-items: center; justify-content: center; gap: 8px; color: #617f91; font-size: 14px; line-height: 1.5; margin-top: -3px; }
 	.size-key { display: inline-flex; align-items: flex-end; gap: 3px; height: 15px; }
 	.size-key i { display: block; width: 7px; height: 7px; border-radius: 50%; background: #8aa6b7; }
@@ -346,12 +330,10 @@
 	.jar-method summary { width: fit-content; margin: 0 auto; cursor: pointer; color: #839aa7; font-size: 13px; }
 	.jar-method p { margin: 11px 0; }
 	.jar-method strong { font-weight: 600; }
-	.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 	@media (max-width: 520px) {
 		.jar-legend { gap: 5px; }
 		.legend-divider { margin: 0 1px; }
 		.color-ramp { width: 30px; }
-		.stir { top: 1%; right: 2%; padding: 6px 9px; }
 		.marble-tooltip { padding: 8px 10px; }
 	}
 </style>

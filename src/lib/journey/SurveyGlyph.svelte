@@ -7,14 +7,15 @@
 
 	const factors = [
 		{ label: 'Social support', code: 'S', color: '#16A18F' },
-		{ label: 'Healthy life', code: 'H', color: '#7BBF35' },
 		{ label: 'Freedom', code: 'F', color: '#D99A1E' },
-		{ label: 'Generosity', code: 'Ge', color: '#EB6834' }
+		{ label: 'Generosity', code: 'Ge', color: '#EB6834' },
+		{ label: 'Low corruption', code: 'C', color: '#8A79BD' },
+		{ label: 'Healthy life', code: 'H', color: '#7BBF35' }
 	];
 	const radius = 38;
 	const center = 54;
 	const point = (index: number, distance: number) => {
-		const angle = index * Math.PI / 2 - Math.PI / 2;
+		const angle = index * Math.PI * 2 / factors.length - Math.PI / 2;
 		return { x: center + Math.cos(angle) * distance, y: center + Math.sin(angle) * distance };
 	};
 	const ring = (distance: number) => factors.map((_, index) => {

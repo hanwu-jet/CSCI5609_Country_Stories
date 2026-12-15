@@ -37,16 +37,18 @@
 	let lastSaved = 0;
 	let scriptPromise: Promise<void> | null = null;
 	const questions = [
-		'How much does Social Support contribute to your happiness?',
-		'How much does Healthy Life contribute to your life evaluation?',
-		'How much does Freedom contribute to your happiness?',
-		'How much does Generosity contribute to your happiness?'
+		'How important is it to you to have people you can count on in times of trouble?',
+		'How important is it to you to have the freedom to choose what you do with your life?',
+		'How important is it to you to give to others, such as donating to charity?',
+		'How important is it to you to live in a country where government and business are free of corruption?',
+		'How important is it to you to be healthy enough to do the things people your age normally can?'
 	];
 	const factors: { key: keyof Profile; label: string; color: string }[] = [
 		{ key: 'c_social', label: 'Social support', color: '#16A18F' },
-		{ key: 'c_health', label: 'Healthy life', color: '#7BBF35' },
 		{ key: 'c_freedom', label: 'Freedom', color: '#D99A1E' },
-		{ key: 'c_generosity', label: 'Generosity', color: '#EB6834' }
+		{ key: 'c_generosity', label: 'Generosity', color: '#EB6834' },
+		{ key: 'c_trust', label: 'Low corruption', color: '#8A79BD' },
+		{ key: 'c_health', label: 'Healthy life', color: '#7BBF35' }
 	];
 	let maxima = $derived(factors.map((factor) => Math.max(0, ...(data?.countries.map((country) => country.avg?.[factor.key] ?? 0) ?? [0]))));
 	let surveyValues = $derived(answers.map((answer, index) => (maxima[index] ?? 0) * answer / 10));
