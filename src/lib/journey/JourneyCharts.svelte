@@ -4,7 +4,7 @@
 	import { pairInsight, score, dollars } from './storyData';
 	import CountryBadge from './CountryBadge.svelte';
 	import type { Country, Point } from '../explorer/types';
-	import { money, windowLabel } from '../explorer/util';
+	import { money, windowLabel, pairedSurveyWindow } from '../explorer/util';
 
 	let { country, comparison = null, mode, year = 2025, onyear, oncompare, countries = [], years = [], showReadout = true, storyIdentity = false, identityInFlight = false }: {
 		country: Country;
@@ -238,13 +238,13 @@
 
 	let relationshipHeight = $derived(linked ? historyHeight : 400);
 	const relationTop = 32;
-	let relationBottom = $derived(relationshipHeight - 58);
+	let relationBottom = $derived(relationshipHeight - 78);
 	let relationRight = $derived(Math.max(180, width - 24));
 	let universe = $derived([...new Map([...countries, country, ...(comparison ? [comparison] : [])].map((c) => [c.whrName, c])).values()]);
-	let relationshipPoints = $derived(universe.map((c) => {
-		const point = c.series.find((p) => p.y === shownYear);
-		return { country: c, gdp: metricValue(point, 'gdp'), ladder: metricValue(point, 'ladder') };
-	}).filter((p): p is { country: Country; gdp: number; ladder: number } => p.gdp != null && p.ladder != null));
+	let survey = $derived(pairedSurveyWindow(universe, shownYear));
+	let relationshipPoints = $derived(survey.points);
+	let relationMedianGdp = $derived(survey.medianGdp);
+	let relationMedianLadder = $derived(survey.medianLadder);
 	let relationDomain = $derived.by(() => {
 		// Keep coordinates stable across all windows during playback.
 		if (linked) return [800, 170000] as [number,number];
@@ -261,6 +261,16 @@
 	let relationLabels = $derived.by(() => {
 		const placed: PositionedLabel[] = [];
 		const highlightedPoints = highlights.map((track) => ({ x: relationX(track.gdp!), y: relationY(track.ladder!) }));
+		// Prefer open space, keeping both survey medians clear of the country names.
+		const obstacles = relationshipPoints.map(p => ({
+			x: relationX(p.gdp) - 3, y: relationY(p.ladder) - 3, width: 6, height: 6
+		}));
+		if (relationMedianGdp != null && relationMedianLadder != null) {
+			obstacles.push(
+				{ x: relationX(relationMedianGdp), y: relationTop, width: 1, height: relationBottom - relationTop },
+				{ x: 62, y: relationY(relationMedianLadder), width: relationRight - 62, height: 1 }
+			);
+		}
 		for (const [index, track] of highlights.entries()) {
 			const px = relationX(track.gdp!);
 			const py = relationY(track.ladder!);
@@ -275,9 +285,10 @@
 				{ x: px + 12, y: py + 11 }, { x: px - labelWidth - 12, y: py + 11 },
 				{ x: px - labelWidth / 2, y: py - labelHeight - 16 }, { x: px - labelWidth / 2, y: py + 17 }
 			].map((candidate) => ({ ...candidate, width: labelWidth, height: labelHeight }));
-			const density = (box: typeof candidates[number]) => relationshipPoints.filter(p =>
-				overlaps(box, {x:relationX(p.gdp)-3,y:relationY(p.ladder)-3,width:6,height:6})).length;
-			const chosen = candidates.sort((a,b) => (density(a)-density(b))*30 + Math.abs(a.y+labelHeight/2-py) - Math.abs(b.y+labelHeight/2-py)).find((candidate) => candidate.x >= 65 && candidate.x + candidate.width <= relationRight - 2 && candidate.y >= relationTop + 2 && candidate.y + candidate.height <= relationBottom - 2
+			const ranked = candidates.map(box => ({
+				box, cost: obstacles.filter(other => overlaps(box, other)).length * 32 + Math.abs(box.y + labelHeight/2 - py)
+			})).sort((a, b) => a.cost - b.cost);
+			const chosen = ranked.map(entry => entry.box).find((candidate) => candidate.x >= 65 && candidate.x + candidate.width <= relationRight - 2 && candidate.y >= relationTop + 2 && candidate.y + candidate.height <= relationBottom - 2
 				&& !placed.some((other) => overlaps(candidate, other))
 				&& !highlightedPoints.some((point, i) => i !== index && overlaps(candidate, { x: point.x - 8, y: point.y - 8, width: 16, height: 16 })));
 			const position = chosen ?? { x: Math.max(65, Math.min(relationRight - labelWidth - 2, px + 12)), y: Math.max(relationTop + 2, Math.min(relationBottom - labelHeight - 2, py - labelHeight - 12)), width: labelWidth, height: labelHeight };
@@ -421,11 +432,22 @@
 		{#if !linked}<div class="relationship-heading"><span>Each dot is a country</span><b>{windowLabel(shownYear)}</b></div>
 		{/if}
 		<svg class="relationship-chart" onpointermove={e=>inspectPoint(e)} onpointerleave={clearPreview} onpointerup={e=>{if(e.button===0) inspectPoint(e,true)}} {width} height={relationshipHeight} role="img" aria-label={`Income and life evaluation across ${relationshipPoints.length} countries in ${windowLabel(shownYear)}. ${tracks.map((track) => track.country.name).join(' and ')} highlighted.`}>
-			<desc>GDP per person, adjusted for purchasing power, is on a logarithmic horizontal axis. Life evaluation is on a 0 to 10 vertical axis. All points use the same survey-window ending year. {showReadout ? 'Current highlighted-country values are listed below.' : 'Country values are shown in the surrounding story.'}</desc>
+			<desc>GDP per person, adjusted for purchasing power, is on a logarithmic horizontal axis. Life evaluation is on a 0 to 10 vertical axis. All points use the same survey-window ending year. {#if relationMedianGdp != null && relationMedianLadder != null}Dashed guides mark median GDP {dollars(relationMedianGdp)} and median life evaluation {score(relationMedianLadder)}.{/if} {showReadout ? 'Current highlighted-country values are listed below.' : 'Country values are shown in the surrounding story.'}</desc>
 			<text class="plot-title" x="0" y="15">Happiness · 0–10</text>
 			{#if linked}<text class="plot-unit" x={width-4} y="15" text-anchor="end">{relationshipPoints.length} countries</text>{/if}
 			{#each [0, 2, 4, 6, 8, 10] as tick}<line class="grid" x1="62" x2={relationRight} y1={relationY(tick)} y2={relationY(tick)} /><text class="tick" x="51" y={relationY(tick)} dy=".34em" text-anchor="end">{tick}</text>{/each}
 			{#each relationTicks as tick}<line class="vertical-grid" x1={relationX(tick)} x2={relationX(tick)} y1={relationTop} y2={relationBottom} /><text class="tick x-tick" x={relationX(tick)} y={relationBottom + 25} text-anchor="middle">{money(tick)}</text>{/each}
+			{#if relationMedianGdp != null && relationMedianLadder != null}
+				<line class="median-guide" x1={relationX(relationMedianGdp)} x2={relationX(relationMedianGdp)} y1={relationTop} y2={relationBottom} />
+				<line class="median-guide" x1="62" x2={relationRight} y1={relationY(relationMedianLadder)} y2={relationY(relationMedianLadder)} />
+				<g class="median-key" transform={`translate(${width / 2}, ${relationshipHeight - 8})`}>
+					<line class="median-guide" x1={width < 350 ? -111 : -154} x2={width < 350 ? -91 : -134} y1="-4" y2="-4"/>
+					<text class="median-label" text-anchor="middle" x="14">
+						{#if width < 350}Medians · {dollars(relationMedianGdp)} GDP · {score(relationMedianLadder)}/10
+						{:else}Median GDP {dollars(relationMedianGdp)} · Median life evaluation {score(relationMedianLadder)}{/if}
+					</text>
+				</g>
+			{/if}
 			{#each relationshipPoints as point (point.country.whrName)}
 				{#if !tracks.some((track) => track.country.whrName === point.country.whrName)}
 					<circle class="context-dot" cx={relationX(point.gdp)} cy={relationY(point.ladder)} r="3.5" aria-label={`${point.country.name} · ${windowLabel(shownYear)} · GDP per person ${formatGdp(point.gdp)} PPP · happiness ${formatScore(point.ladder)} out of 10`} />
@@ -457,7 +479,7 @@
 			{/each}
 			{#if hoverPoint}<circle class="inspecting" cx={relationX(hoverPoint.gdp)} cy={relationY(hoverPoint.ladder)} r="10" />{/if}
 			{#if !relationshipPoints.length}<text class="empty-chart" x={(62 + relationRight) / 2} y={(relationTop + relationBottom) / 2} text-anchor="middle">No paired observations in this window</text>{/if}
-			<text class="axis-caption" x={(62 + relationRight) / 2} y={relationshipHeight - 7} text-anchor="middle">GDP per person · PPP · log scale</text>
+			<text class="axis-caption" x={(62 + relationRight) / 2} y={relationshipHeight - 30} text-anchor="middle">GDP per person · PPP · log scale</text>
 		</svg>
 	{/if}
 
@@ -510,6 +532,8 @@
 	.plot-unit { fill: #84939F; font-size: 12px; }
 	.grid { stroke: #E6EDEF; stroke-width: 1; }
 	.vertical-grid { stroke: #EDF2F4; stroke-width: 1; }
+	.median-guide { stroke: #B5524A; stroke-width: 1.3; stroke-dasharray: 4 4; opacity: .8; pointer-events: none; }
+	.median-label { fill: #B5524A; font-size: 11px; font-weight: 700; paint-order: stroke; stroke: white; stroke-width: 3px; }
 	.tick { fill: #7A8E9A; font-size: 14px; font-variant-numeric: tabular-nums; }
 	.x-tick { font-size: 12px; }
 	.time-guide { stroke: #6D8693; stroke-width: 1; stroke-dasharray: 3 4; opacity: .5; }

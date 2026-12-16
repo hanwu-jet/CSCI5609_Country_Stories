@@ -2,7 +2,12 @@
 	import { explorer } from './state.svelte';
 	import type { Country, ExplorerData, Profile } from './types';
 
-	let { data, active = () => true, readOnly = false }: { data: ExplorerData; active?: (c: Country) => boolean; readOnly?: boolean } = $props();
+	let { data, active = () => true, readOnly = false, introduction }: {
+		data: ExplorerData;
+		active?: (c: Country) => boolean;
+		readOnly?: boolean;
+		introduction?: string;
+	} = $props();
 
 	// Reuse the site's blue / teal / lime / gold palette. A factor keeps its position and color in every glyph.
 	const FACTORS: { key: keyof Profile; label: string; code: string; color: string }[] = [
@@ -62,11 +67,16 @@
 
 <svelte:window onscroll={dismiss} onblur={dismiss} onresize={dismiss} onkeydown={e=>{if(e.key==='Escape') dismiss()}}/>
 
-<section class="factor-panel" class:many={countries.length > 3} aria-label="Compare happiness factor fingerprints">
+<section class="factor-panel" class:story={readOnly} class:many={countries.length > 3} aria-label="Compare happiness factor fingerprints">
 	<div class="head">
 		<div>
-			<h3>Factor fingerprints</h3>
-			<p>What sits behind the scores?</p>
+			{#if introduction}
+				<h3>What sits behind the scores?</h3>
+				<p>{introduction}</p>
+			{:else}
+				<h3>Factor fingerprints</h3>
+				<p>What sits behind the scores?</p>
+			{/if}
 		</div>
 		{#if !readOnly}<span class="count" aria-label={`${countries.length} of 6 comparison countries`}>{countries.length}/6</span>{/if}
 	</div>
@@ -127,7 +137,7 @@
 			<span><b style:color={f.color}>{f.code}</b>{f.label}</span>
 		{/each}
 	</div>
-	<p class="note">WHR model contributions · 2019–25 averages.<br />Longer spoke = larger contribution for that factor.</p>
+	<p class="note">{#if !introduction}WHR model contributions · 2019–25 averages.<br />{/if}Longer spoke = larger contribution for that factor.</p>
 	{#if selected && support != null && freedom != null && supportMedian != null && freedomMedian != null}
 		<p class="interpretation" aria-live="polite">
 			<b>{selected.name} vs. the median country</b>
@@ -223,4 +233,24 @@
 		.many details {margin-top:6px;padding-top:6px}
 	}
 	.glyph-card.linked {background:#e6f5f0;border-color:#09857e}
+
+	.story .head h3 {font:normal clamp(25px,2.5vw,34px)/1.12 Georgia,serif;color:#163849;letter-spacing:-.03em}
+	.story .head p {max-width:48ch;margin-top:14px;font-size:15px;line-height:1.6;color:#486774}
+	.story .glyph-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+	.story .glyph-card:only-child {grid-column:1/-1}
+	.story .country-name {font-size:14px}
+	.story .interpretation {font-size:14px}
+	@media(min-width:640px) {
+		.story {
+			display:grid;grid-template-columns:minmax(0,1fr) minmax(306px,1.1fr);
+			grid-template-areas:"intro glyphs" "insight glyphs" "insight legend" "insight scale" "method method";
+			align-items:start;gap:2px clamp(22px,5vw,65px);
+		}
+		.story .head {grid-area:intro}
+		.story .interpretation {grid-area:insight}
+		.story .glyph-grid {grid-area:glyphs}
+		.story .legend {grid-area:legend}
+		.story .note {grid-area:scale}
+		.story details {grid-area:method;min-width:0}
+	}
 </style>

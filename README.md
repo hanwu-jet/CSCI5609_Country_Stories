@@ -9,7 +9,7 @@ This independent review repository builds on [the team’s original Direct Label
 
 ## Try the demo
 
-Open the website in a desktop browser. Search **India**, choose it, then click **Follow its story** and **Now rewind the story**. The same marble enters the scatterplot and the happiness timeline. Pause playback or move the survey-window slider at any time.
+Open the website in a desktop browser. Search **India**, choose it, then click **Follow its story**. Scroll through the chapters or select **Through time** on the progress bar. The same marble enters the scatterplot and the happiness timeline. Pause playback or move the survey-window slider at any time.
 
 - A quieter opening reveals one country before showing more analysis.
 - Marble area represents log GDP per capita; color represents life evaluation. Etched flag patterns help identify countries without introducing national colors.
@@ -20,7 +20,7 @@ Open the website in a desktop browser. Search **India**, choose it, then click *
 ### FP4 walkthrough
 
 1. Scroll down from the jar to follow Costa Rica without choosing a country. The default comparison is Argentina, its closest GDP-per-person match by proportional distance in the 2023–25 window.
-2. Open `/journey#comparison`. Move over a timeline to preview a survey window, then click to hold it. The scatterplot, both histories and the two gaps update together. Click a background dot to compare that country at the same date. The timeline slider and country menu are keyboard alternatives.
+2. Open `/journey#comparison`. Move over a timeline to preview a survey window, then click to hold it. The scatterplot, both histories, the two gaps and the median guides update together. The earlier snapshot summary stays at 2023–25. Click a background dot to compare that country at the same date. The timeline slider and country menu are keyboard alternatives.
 3. Open `/journey#patterns`. Pick a row to see its members. Hover a dot or choose a country from the menu to compare its happiness change with the group median and middle 50%. The four groups include 127 complete histories. Forty countries lack at least one paired window and remain unclassified.
 4. In `/explorer?view=trajectories&basis=change`, add up to six countries. Hover a path or factor glyph to locate its counterpart. Turn on **All paths** for context.
 

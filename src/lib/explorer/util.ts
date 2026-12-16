@@ -33,6 +33,20 @@ export const windowLabel = (y: number) => `${y - 2}–${String(y).slice(2)}`;
 
 export const pointAt = (c: Country, year: number): Point | undefined => c.series.find((s) => s.y === year);
 
+/** Use the same set of observed countries for the scatterplot and both medians. */
+export function pairedSurveyWindow(countries: Country[], year: number) {
+	const points = countries.flatMap(country => {
+		const p = pointAt(country, year);
+		if (!p || p.gdp == null || !Number.isFinite(p.gdp) || p.gdp <= 0 || !Number.isFinite(p.ladder)) return [];
+		return [{ country, gdp: p.gdp, ladder: p.ladder }];
+	});
+	return {
+		points,
+		medianGdp: d3.median(points, p => p.gdp) ?? null,
+		medianLadder: d3.median(points, p => p.ladder) ?? null
+	};
+}
+
 export const colorOf = (c: Country) => (c.half ? HALF_COLOR[c.half] : NEUTRAL);
 
 export const outcomeOf = (c: Country): keyof typeof OUTCOME_COLOR | null =>

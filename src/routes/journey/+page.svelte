@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { asset, resolve } from '$app/paths';
+	import { pairedSurveyWindow } from '../../lib/explorer/util';
 	import CountryJar from '../../lib/journey/CountryJar.svelte';
 	import CountryBadge from '../../lib/journey/CountryBadge.svelte';
 	import JourneyCharts from '../../lib/journey/JourneyCharts.svelte';
@@ -23,7 +24,6 @@
 	let scrollY = $state(0);
 	let heroHeight = $state(800);
 	let chapter = $state('snapshot');
-	let showFactors = $state(false);
 	let showAbout = $state(false);
 	let showSurvey = $state(false);
 	let mounted = $state(false);
@@ -36,11 +36,25 @@
 	let flightSerial = 0;
 	let finishFlight: ((arrived: boolean) => void) | undefined;
 	const chapters = [{id:'snapshot', label:'Meet'}, {id:'history',label:'Through time'}, {id:'comparison',label:'Compare'}, {id:'patterns',label:'Patterns'}];
+	let chapterProgress = $derived(Math.max(0, chapters.findIndex(item => item.id === chapter)) / (chapters.length - 1) * 100);
 	let country = $derived(data?.countries.find(c => c.whrName === selected) ?? null);
 	let comparison = $derived(data?.countries.find(c => c.whrName === comparisonName) ?? null);
 	let point = $derived(atYear(country));
 	let summary = $derived(country ? trajectorySummary(country) : null);
 	let suggestion = $derived(country && data ? startingPair(country, data.countries) : null);
+	let comparisonNarrative = $derived.by(() => {
+		if (!data || !country) return null;
+		// This bridge describes the preceding snapshot, independent of the two timelines.
+		const { points, medianGdp, medianLadder } = pairedSurveyWindow(data.countries, SNAPSHOT_YEAR);
+		const observation = points.find(p => p.country.whrName === selected);
+		if (!observation || medianGdp == null || medianLadder == null) return null;
+		return {
+			gdp: observation.gdp,
+			gdpMultiple: observation.gdp / medianGdp,
+			ladder: observation.ladder,
+			ladderDifference: observation.ladder - medianLadder
+		};
+	});
 	let matches = $derived(query.trim() && data ? data.countries.filter(c => `${c.name} ${c.whrName} ${c.iso3 ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6) : []);
 	let explorerUrl = $derived(`${resolve('/explorer')}?view=trajectories&basis=change&country=${encodeURIComponent(selected ?? '')}&compare=${encodeURIComponent([selected, comparisonName].filter(Boolean).join('|'))}`);
 
@@ -77,7 +91,6 @@
 		if (selected !== name || example) {
 			historyEntered = false;
 			year = SNAPSHOT_YEAR;
-			showFactors = false;
 			const initial = startingPair(data.countries.find(c => c.whrName === name)!, data.countries);
 			comparisonName = initial?.peer.whrName ?? '';
 			compareYear = initial?.year ?? SNAPSHOT_YEAR;
@@ -244,35 +257,51 @@
 	{#if data && country}
 		<nav class="story-nav" class:visible={scrollY > heroHeight - 70} inert={scrollY <= heroHeight - 70} aria-label="Your country story">
 			<button class="nav-country" onclick={() => go('jar')}>{country.name}<span>Change country</span></button>
-			<div>{#each chapters as item}<button class:current={chapter === item.id} aria-current={chapter === item.id ? 'step' : undefined} onclick={() => go(item.id)}>{item.label}</button>{/each}</div>
+			<div class="story-progress" style={`--progress:${chapterProgress}%`}>
+				<div class="story-progress-labels">
+					{#each chapters as item}
+						<button class:current={chapter === item.id} aria-current={chapter === item.id ? 'step' : undefined} onclick={() => go(item.id)}>{item.label}</button>
+					{/each}
+				</div>
+				<div class="story-meter" role="progressbar" aria-label="Story progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(chapterProgress)}></div>
+			</div>
 		</nav>
 		<section class="chapter snapshot" id="snapshot">
 			<div class="chapter-inner two-column">
-				<div class="narration"><p class="eyebrow">ONE COUNTRY. TWO NUMBERS.</p><h2 id="snapshot-heading" tabindex="-1">Meet<br/><em>{country.name}.</em></h2><p class="region">{country.region}</p>
+				<div class="narration"><p class="eyebrow">ONE COUNTRY. TWO NUMBERS.</p><p class="chapter-question">What does {country.name} look like today?</p><h2 id="snapshot-heading" tabindex="-1">Meet<br/><em>{country.name}.</em></h2><p class="region">{country.region}</p>
 					<div class="big-numbers"><div><strong>{point ? score(point.ladder) : '—'}<small>/ 10</small></strong><span>Life evaluation</span></div><div><strong>{dollars(point?.gdp)}</strong><span>GDP per capita · PPP</span></div></div>
 					<p class="body-copy">{#if point?.gdp}Where does it sit among other countries? Each dot is a country in the same survey window.{:else}This country is missing {point ? 'GDP' : 'a survey observation'} in the latest window. We keep that gap visible. Its available history is just below.{/if}</p>
 					<p class="quiet-note">2023–25 survey window. GDP per capita measures economic output per person, not personal salary.</p>
-					<button class="continue" onclick={() => go('history')}>Now rewind the story</button>
 				</div>
 				<div class="plot-surface"><JourneyCharts {country} countries={data.countries} years={data.years} mode="relationship" year={SNAPSHOT_YEAR} showReadout={false} storyIdentity identityInFlight={flight?.to === 'snapshot' || flight?.from === 'snapshot'} /></div>
 			</div>
 		</section>
+		{#if comparisonNarrative}
+			<section class="narrative-bridge" aria-label="Country comparison summary">
+				<p class="narrative-statement">
+					<span class="gdp-statement"><b>{country.name}</b> has {dollars(comparisonNarrative.gdp)} GDP per person, {comparisonNarrative.gdpMultiple.toFixed(1)}× the median.</span>
+					<span class="statement-divider" aria-hidden="true">·</span>
+					<span class="life-statement">Life evaluation is <b>{score(comparisonNarrative.ladder)}</b>, {#if Math.abs(comparisonNarrative.ladderDifference) < .005}at the median.{:else}{Math.abs(comparisonNarrative.ladderDifference).toFixed(2)} points {comparisonNarrative.ladderDifference > 0 ? 'above' : 'below'} the median.{/if}</span>
+				</p>
+			</section>
+		{/if}
 		<section class="chapter history" id="history">
 			<div class="chapter-inner"><div class="section-intro"><p class="eyebrow">FOLLOW THE CHANGE</p><h2 id="history-heading" tabindex="-1">Getting richer.<br/><em>Getting happier?</em></h2>
 				{#if summary}<p>Across {summary.first.y - 2}–{String(summary.first.y).slice(2)} to {summary.last.y - 2}–{String(summary.last.y).slice(2)}, {country.name}’s GDP per capita changed by <b>{signed(summary.gdpChange, 1)}%</b>. Its happiness score changed by <b>{signed(summary.happinessChange)} points</b>. Watch how the two paths unfolded.</p>{:else}<p>There are not enough paired observations to summarize a change for {country.name}. The charts show what is available, with gaps left open.</p>{/if}
 			</div><div class="plot-surface wide"><JourneyCharts {country} countries={data.countries} years={data.years} mode="history" {year} onyear={v => year = v} storyIdentity identityInFlight={flight?.to === 'history'} bind:this={historyChart} /></div>
-			<div class="chapter-tail"><p>{#if comparison}What if we put {country.name} alongside {comparison.name}?{/if}</p><button class="continue" onclick={() => go('comparison')}>Bring another country along</button></div></div>
+			</div>
 		</section>
 		<section class="chapter comparison" id="comparison">
 			<div class="chapter-inner">
 				<div class="pair-title">
 					<div>
-						<h2 id="comparison-heading" tabindex="-1">{#if !comparison}One country, <em>three views.</em>{:else if suggestion?.basis === 'income' && comparisonName === suggestion.peer.whrName}Similar GDP, <em>similar happiness?</em>{:else}Two countries, <em>two paths.</em>{/if}</h2>
-						<p>{#if !comparison}Select another country in the scatterplot or the menu to compare its history with {country.name}’s.
+						<p class="chapter-question"><span class="chapter-label">A second perspective</span> Is {country.name}’s path unusual?</p>
+						<h2 id="comparison-heading" tabindex="-1">Every story needs <em>a little context.</em></h2>
+						<p>{#if !comparison}Choose another country in the scatterplot or the menu. Follow their paths together and compare their positions in the same survey window.
 							{:else if suggestion && comparisonName === suggestion.peer.whrName}
 							{#if suggestion.basis === 'income'}{suggestion.peer.name} had the closest GDP per person to {country.name} in {suggestion.year - 2}–{String(suggestion.year).slice(2)}. Did they start that close?
 							{:else}GDP is missing for {country.name}. Compare its survey scores with {suggestion.peer.name}{suggestion.basis === 'region' ? ' in the same region' : ''}.{/if}
-						{:else}Follow the two countries through the same survey windows. Do their happiness scores move together?{/if}</p>
+						{:else}Follow their paths together and compare their positions in the same survey window.{/if}</p>
 					</div>
 					<label class="choose-peer">Compare {country.name} with
 						<select aria-label="Compare with another country" value={comparisonName} onchange={e => compare(e.currentTarget.value)}>
@@ -287,11 +316,18 @@
 					<JourneyCharts {country} {comparison} countries={data.countries} years={data.years} mode="linked" year={compareYear}
 						onyear={v => compareYear = v} oncompare={name => compare(name, true)} bind:this={comparisonChart} />
 				</div>
-				<details class="factor-disclosure" bind:open={showFactors}><summary>What else is associated with happiness?</summary>{#if showFactors}<div class="factor-inner"><p>Six factors offer another way to compare the countries you selected. These profiles are fixed 2019–25 model-contribution averages, independent of the time slider.</p><FactorGlyphs {data} readOnly /></div>{/if}</details>
-				<div class="chapter-tail"><p>Two countries are one example. Do the same patterns hold across the world?</p><button class="continue" onclick={() => go('patterns')}>Look for a bigger pattern</button></div>
+				<div class="factor-inner">
+					<FactorGlyphs {data} readOnly introduction="Six factors offer another way to compare the countries you selected. These profiles are fixed 2019–25 model-contribution averages, independent of the time slider." />
+				</div>
 			</div>
 		</section>
-		<section class="chapter patterns" id="patterns"><div class="chapter-inner"><h2 id="patterns-heading" tabindex="-1">Four paths, <em>one starting line.</em></h2><PatternStory {data} {country} oncompare={name => {compare(name); go('comparison');}} /></div></section>
+		<section class="chapter patterns" id="patterns">
+			<div class="chapter-inner">
+				<p class="chapter-question"><span class="chapter-label">From one story to many</span> Which countries moved in similar directions?</p>
+				<h2 id="patterns-heading" tabindex="-1">Different countries. <em>Shared directions.</em></h2>
+				<PatternStory {data} {country} oncompare={name => {compare(name); go('comparison');}} />
+			</div>
+		</section>
 		<section class="outro"><p class="eyebrow">KEEP THE QUESTION OPEN</p><h2>There’s more<br/>inside the jar.</h2><p>Explore six countries together, inspect the factors, or try drawing a trajectory before seeing the answer.</p><div class="outro-actions"><a class="primary" href={explorerUrl}>Open the full Explorer</a><a class="secondary" href={`${resolve('/bonus')}?mode=draw`}>Try Draw the Ending</a><button class="text-button" onclick={() => go('jar')}>Pick another marble</button></div><p class="source-foot">World Happiness Report 2026 · World Bank WDI · <button class="text-button" onclick={openAbout}>Sources &amp; design notes</button></p></section>
 	{/if}
 </main>
@@ -373,18 +409,36 @@
 	.masthead{height:64px;flex-shrink:0;display:flex;align-items:center;justify-content:flex-end;}
 	.text-button{background:transparent;border:0;color:#476773;font-size:14px;text-decoration:underline;text-underline-offset:4px;padding:7px 0;}.masthead>.text-button{font-size:14px;text-decoration:none;}.opening-body{flex:1;display:grid;grid-template-columns:minmax(280px,.78fr) minmax(0,1.55fr);align-items:center;gap:20px;max-width:1260px;width:100%;margin:auto;}.invitation{padding:28px 0 20px;position:relative;z-index:2;}.eyebrow{font-size:12px;font-weight:bold;letter-spacing:2.2px;margin:0 0 24px;color:#52727d;}.invitation h1{font:normal clamp(42px,4.12vw,58px)/1.04 Georgia,'Times New Roman',serif;letter-spacing:-.04em;margin:0;color:#17394a;}em{font-weight:normal;color:var(--teal);}.intro{font-size:18px;line-height:1.65;color:#4d6875;margin:24px 0 28px;}.search-results{position:absolute;left:0;top:100%;width:min(380px,85vw);padding:8px;background:#fff;border:1px solid #d6e3e8;box-shadow:0 12px 30px #183c4c17;z-index:10;border-radius:10px;}.search-results button{display:flex;flex-direction:column;text-align:left;width:100%;padding:10px 12px;border:0;background:#fff;color:var(--ink);gap:4px;border-radius:6px;}.search-results button:hover{background:#edf6f6;}.search-results small{font-size:12px;color:var(--muted);}.search-results p{font-size:14px;line-height:1.5;padding:5px;}.jar-stage{min-width:0;position:relative;}.load-message{min-height:430px;display:flex;align-items:center;justify-content:center;color:var(--muted);}
 	.choice-space{min-height:103px;display:flex;align-items:center;justify-content:center;width:100%;margin:12px auto 0;}.chosen-ticket{display:flex;align-items:center;gap:32px;background:#fff;border:1px solid #c9dedf;box-shadow:0 6px 24px #355f7110;padding:17px 23px;border-radius:14px;max-width:900px;width:100%;animation:appear 230ms ease;}.chosen-ticket>div{display:flex;flex-direction:column;gap:5px;}.ticket-label{font-size:10px;letter-spacing:1.6px;color:var(--muted);}.chosen-ticket strong{font:normal 25px Georgia,serif;}.chosen-ticket b{font-size:19px;font-weight:500;}.chosen-ticket span:not(.ticket-label){font-size:12px;color:var(--muted);}.chosen-ticket .primary{margin-left:auto;}.opening-foot{text-align:center;font-size:12px;letter-spacing:.3px;color:#65808b;margin:8px 0 20px;}
-	.primary,.secondary{display:inline-flex;align-items:center;justify-content:center;border-radius:100px;padding:14px 23px;min-height:48px;text-decoration:none;font-size:15px;font-weight:600;white-space:nowrap;}.primary{background:#153f4e;color:#fff;border:1px solid #153f4e;}.primary:hover{background:#087e84;border-color:#087e84;}.secondary{background:#fff;color:#194c5b;border:1px solid #b9ced3;}.secondary:hover{background:#edf6f6;}.continue{display:inline-block;background:none;color:#08737d;border:0;border-bottom:1px solid #90bfc2;padding:9px 0;font-size:16px;font-weight:600;line-height:1.4;}
-	.story-nav{position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;height:68px;padding:0 max(5vw,calc((100vw - 1200px)/2));background:#f8fbfcf0;backdrop-filter:blur(14px);border-bottom:1px solid #d6e4e8;opacity:0;pointer-events:none;transition:opacity 150ms;margin-bottom:-68px;}.story-nav.visible{opacity:1;pointer-events:auto;}.nav-country{border:0;background:none;color:var(--ink);text-align:left;font-size:16px;font-weight:600;display:flex;flex-direction:column;gap:4px;}.nav-country span{font-size:11px;font-weight:normal;color:var(--muted);}.story-nav>div{display:flex;gap:24px;}.story-nav>div button{border:0;border-bottom:2px solid transparent;color:#66818c;background:none;padding:22px 0;font-size:14px;}.story-nav>div button.current{color:#0a6873;border-color:#0a7e84;}
-	.chapter{padding:110px 5vw 80px;min-height:calc(100svh - 68px);scroll-margin-top:0;}.chapter-inner{max-width:1130px;margin:auto;}.two-column{display:grid;grid-template-columns:minmax(260px,.8fr) minmax(0,1.4fr);gap:65px;align-items:center;}.chapter h2,.outro h2{font:normal clamp(35px,4vw,53px)/1.1 Georgia,serif;letter-spacing:-1.6px;margin:0 0 24px;}.chapter .eyebrow{margin-bottom:20px;}.region{color:#69828d;font-size:15px;margin:-9px 0 30px;}.big-numbers{display:flex;flex-direction:column;gap:22px;padding:10px 0 22px;}.big-numbers>div{display:flex;flex-direction:column;gap:7px;}.big-numbers strong{font:normal 36px/1.1 Georgia,serif;font-variant-numeric:tabular-nums;}.big-numbers small{font:normal 17px Arial,sans-serif;color:#84949d;margin-left:7px;}.big-numbers span{font-size:14px;color:#5b7580;}.body-copy{font-size:17px;line-height:1.65;max-width:390px;color:#466573;}.quiet-note{font-size:13px;line-height:1.6;color:#647e8a;margin-bottom:24px;}.plot-surface{background:#fff;border:1px solid #e1e9ed;border-radius:18px;padding:22px 12px 14px;box-shadow:0 15px 45px #143c4d06;min-width:0;}.wide{padding:24px 30px;}.history{background:#edf5f6;}.section-intro{max-width:760px;margin:0 auto 34px;text-align:center;}.section-intro>p:not(.eyebrow){font-size:17px;line-height:1.7;color:#476573;max-width:650px;margin:0 auto;}.section-intro b{font-weight:600;color:#164653;}.chapter-tail{display:flex;justify-content:space-between;align-items:center;gap:30px;margin-top:28px;}.chapter-tail p{font-size:14px;line-height:1.7;max-width:450px;color:#627d87;}.factor-disclosure{margin-top:32px;border-top:1px solid #d9e4e9;padding-top:20px;}.factor-disclosure summary{cursor:pointer;color:#446976;font-size:15px;padding:7px 0;}.factor-inner{max-width:800px;margin:22px auto;background:#fff;padding:24px;border:1px solid #dce7e8;border-radius:16px;}.factor-inner>p{color:#57737d;line-height:1.7;font-size:15px;}.patterns{background:#edf5f6;}.patterns>div>h2{text-align:center;}.patterns>div>h2{margin-bottom:42px;}
+	.primary,.secondary{display:inline-flex;align-items:center;justify-content:center;border-radius:100px;padding:14px 23px;min-height:48px;text-decoration:none;font-size:15px;font-weight:600;white-space:nowrap;}.primary{background:#153f4e;color:#fff;border:1px solid #153f4e;}.primary:hover{background:#087e84;border-color:#087e84;}.secondary{background:#fff;color:#194c5b;border:1px solid #b9ced3;}.secondary:hover{background:#edf6f6;}
+	.story-nav{position:sticky;top:0;z-index:20;display:flex;justify-content:space-between;align-items:center;height:68px;padding:0 max(5vw,calc((100vw - 1200px)/2));background:#f8fbfcf0;backdrop-filter:blur(14px);border-bottom:1px solid #d6e4e8;opacity:0;pointer-events:none;transition:opacity 150ms;}.story-nav.visible{opacity:1;pointer-events:auto;}.nav-country{border:0;background:none;color:var(--ink);text-align:left;font-size:16px;font-weight:600;display:flex;flex-direction:column;gap:4px;}.nav-country span{font-size:11px;font-weight:normal;color:var(--muted);}
+	.chapter{padding:110px 5vw 80px;min-height:calc(100svh - 68px);scroll-margin-top:0;}.chapter-inner{max-width:1130px;margin:auto;}.two-column{display:grid;grid-template-columns:minmax(260px,.8fr) minmax(0,1.4fr);gap:65px;align-items:center;}.chapter h2,.outro h2{font:normal clamp(35px,4vw,53px)/1.1 Georgia,serif;letter-spacing:-1.6px;margin:0 0 24px;}.chapter .eyebrow{margin-bottom:20px;}.region{color:#69828d;font-size:15px;margin:-9px 0 30px;}.big-numbers{display:flex;flex-direction:column;gap:22px;padding:10px 0 22px;}.big-numbers>div{display:flex;flex-direction:column;gap:7px;}.big-numbers strong{font:normal 36px/1.1 Georgia,serif;font-variant-numeric:tabular-nums;}.big-numbers small{font:normal 17px Arial,sans-serif;color:#84949d;margin-left:7px;}.big-numbers span{font-size:14px;color:#5b7580;}.body-copy{font-size:17px;line-height:1.65;max-width:390px;color:#466573;}.quiet-note{font-size:13px;line-height:1.6;color:#647e8a;margin-bottom:24px;}.plot-surface{background:#fff;border:1px solid #e1e9ed;border-radius:18px;padding:22px 12px 14px;box-shadow:0 15px 45px #143c4d06;min-width:0;}.wide{padding:24px 30px;}.history{background:#edf5f6;}.section-intro{max-width:760px;margin:0 auto 34px;text-align:center;}.section-intro>p:not(.eyebrow){font-size:17px;line-height:1.7;color:#476573;max-width:650px;margin:0 auto;}.section-intro b{font-weight:600;color:#164653;}.patterns{background:#edf5f6;}.patterns>div>h2{text-align:center;}
 	.outro{padding:95px 24px 35px;text-align:center;background:#173d4d;color:#fff;}.outro .eyebrow{color:#afc7d0;}.outro h2{font-size:52px;}.outro>p:not(.eyebrow):not(.source-foot){font-size:17px;line-height:1.7;color:#c1d2d9;max-width:540px;margin:0 auto 30px;}.outro-actions{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;}.outro .primary{background:#e1f0e9;color:#173f4e;border-color:#e1f0e9;}.outro .secondary{background:transparent;border-color:#75939f;color:#e8f2f5;}.outro .text-button{color:#c7dbe2;}.source-foot{font-size:12px;color:#9fb8c3;margin-top:75px;}.source-foot .text-button{font-size:12px;}
 	dialog{max-width:620px;width:calc(100% - 36px);max-height:85svh;border:1px solid #bdcfd5;border-radius:18px;padding:26px 30px;color:#274c5c;font:16px/1.7 Arial,sans-serif;box-shadow:0 30px 80px #15334440;}dialog::backdrop{background:#0c273b66;backdrop-filter:blur(5px);}.dialog-top{display:flex;align-items:center;justify-content:space-between;gap:20px;}.dialog-top h2{font:normal 30px Georgia,serif;margin:5px 0;}.dialog-top button{border:0;background:transparent;font-size:30px;color:#50727f;cursor:pointer;padding:2px 8px;}dialog a{color:#077c84;text-underline-offset:3px;}dialog p{margin:18px 0;}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
 	@keyframes appear{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-	@media(min-width:901px){.history .chapter-inner{display:grid;grid-template-columns:minmax(230px,.65fr) minmax(0,1.5fr);gap:28px 48px;align-items:center;}.history .section-intro{text-align:left;margin:0;}.history .section-intro h2{font-size:45px;}.history .chapter-tail{grid-column:1/-1;margin-top:0;}.history.chapter{padding-top:100px;padding-bottom:45px;}}
+	.story-nav{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+	.story-progress{grid-column:2;min-width:min(540px,45vw)}
+	.story-meter {height:3px;border-radius:3px;background:#d6e5e8;overflow:hidden}
+	.story-meter::after{content:'';display:block;width:var(--progress);height:100%;background:#087e84;transition:width 650ms ease}
+	.story-progress-labels{display:flex;justify-content:space-between;gap:20px}
+	.story-progress-labels button{padding:6px 0 9px;border:0;background:none;color:#567581;font-size:14px}
+	.story-progress-labels button.current,.story-progress-labels button:hover{color:#0a6873}
+	.story-progress-labels button.current{font-weight:600}
+	.chapter .chapter-question{margin:0 0 7px;color:#08737d;font:600 15px/1.45 Arial,sans-serif;letter-spacing:.01em}
+	.chapter-label{font-size:11px;text-transform:uppercase;letter-spacing:.11em;font-weight:500;color:#557481;border-right:1px solid #bdcece;padding-right:12px;margin-right:12px}
+	.patterns .chapter-question{text-align:center}
+	.snapshot.chapter{padding-block:32px;min-height:0}
+	.snapshot .quiet-note{margin-bottom:0}
+	.narrative-bridge{padding:28px 5vw;background:linear-gradient(145deg,#edf7f5,#f9f4ee);border-block:1px solid #dbe9e6}
+	.narrative-statement{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:22px;color:#466573;font:normal clamp(17px,1.6vw,22px)/1.45 Georgia,serif;text-wrap:balance;max-width:1130px;margin:auto;text-align:center}
+	.gdp-statement{color:#08777c}
+	.life-statement{color:#a14d43}
+	.statement-divider{color:#8da4aa;font-size:1.25em}
+	@media(min-width:901px){.history .chapter-inner{display:grid;grid-template-columns:minmax(230px,.65fr) minmax(0,1.5fr);gap:28px 48px;align-items:center;}.history .section-intro{text-align:left;margin:0;}.history .section-intro h2{font-size:45px;}.history.chapter{padding-top:100px;padding-bottom:45px;}}
 	@media(min-width:901px) and (max-height:780px){.masthead{height:56px;}.intro{margin:20px 0 25px;}.eyebrow{margin-bottom:20px;}.choice-space{min-height:86px;margin-top:0;}.opening-foot{margin:4px 0 12px;}.chosen-ticket{padding:12px 20px;}.opening-body{gap:5px;}}
 	@media (min-width: 761px) { .invitation h1 { white-space: nowrap; } }
 	@media (min-width: 761px) and (max-width: 1090px) { .intro { font-size: 16px; } }
 	@media(max-width:1000px){.opening{padding:0 30px;}.opening-body{grid-template-columns:300px minmax(0,1fr);gap:0;}.two-column{gap:30px;grid-template-columns:280px minmax(0,1fr);}.chosen-ticket{gap:20px;}.wide{padding:20px 14px;}.chapter{padding-left:30px;padding-right:30px;}}
-	@media(max-width:760px){.opening{padding:0 20px;min-height:100svh;}.masthead{height:46px;}.masthead>.text-button{font-size:12px;}.opening-body{display:flex;flex-direction:column;gap:0;justify-content:center;}.invitation{width:100%;text-align:center;padding:0;}.invitation h1{font-size:42px;letter-spacing:-1.7px;}.intro{font-size:16px;line-height:1.5;margin:14px 0 18px;}.jar-stage{width:100%;margin-top:-12px;}.choice-space{min-height:70px;margin:0;}.opening-foot{font-size:10px;margin:5px 0 12px;}.chosen-ticket{display:grid;grid-template-columns:1fr 1fr;gap:13px;padding:14px 16px;border-radius:12px;}.chosen-ticket>div:first-child{grid-column:1;grid-row:1;}.chosen-ticket .ticket-income{display:none;}.chosen-ticket .ticket-score{align-items:flex-end;}.chosen-ticket .primary{grid-column:1/-1;width:100%;padding:10px 18px;min-height:42px;}.chosen-ticket strong{font-size:22px;}.chosen-ticket b{font-size:20px;}.story-nav{height:64px;margin-bottom:-64px;padding:0 15px;gap:12px;}.nav-country{font-size:13px;max-width:100px;}.nav-country span{font-size:10px;}.story-nav>div{gap:14px;}.story-nav>div button{font-size:11px;padding:23px 0;}.chapter{padding:90px 20px 55px;min-height:0;}.two-column{display:block;}.snapshot .narration{text-align:center;}.chapter h2{font-size:38px;}.snapshot h2{margin-bottom:16px;}.region{margin:0 0 22px;}.big-numbers{flex-direction:row;justify-content:center;gap:35px;padding:0 0 15px;}.big-numbers strong{font-size:30px;}.big-numbers span{font-size:12px;}.body-copy{max-width:100%;font-size:16px;}.quiet-note{font-size:12px;margin:12px 0 18px;}.narration>.continue{margin-bottom:28px;}.plot-surface{padding:15px 4px 8px;border-radius:12px;}.section-intro{margin-bottom:25px;}.section-intro>p:not(.eyebrow){font-size:16px;}.chapter-tail{flex-direction:column;gap:12px;text-align:center;margin-top:22px;}.chapter-tail p{font-size:13px;margin-bottom:0;}.factor-inner{padding:16px 12px;}.outro{padding-top:65px;}.outro h2{font-size:41px;}.source-foot{font-size:11px;line-height:1.8;}.patterns>div>h2{margin-bottom:30px;}}
+	@media(max-width:760px){.opening{padding:0 20px;min-height:100svh;}.masthead{height:46px;}.masthead>.text-button{font-size:12px;}.opening-body{display:flex;flex-direction:column;gap:0;justify-content:center;}.invitation{width:100%;text-align:center;padding:0;}.invitation h1{font-size:42px;letter-spacing:-1.7px;}.intro{font-size:16px;line-height:1.5;margin:14px 0 18px;}.jar-stage{width:100%;margin-top:-12px;}.choice-space{min-height:70px;margin:0;}.opening-foot{font-size:10px;margin:5px 0 12px;}.chosen-ticket{display:grid;grid-template-columns:1fr 1fr;gap:13px;padding:14px 16px;border-radius:12px;}.chosen-ticket>div:first-child{grid-column:1;grid-row:1;}.chosen-ticket .ticket-income{display:none;}.chosen-ticket .ticket-score{align-items:flex-end;}.chosen-ticket .primary{grid-column:1/-1;width:100%;padding:10px 18px;min-height:42px;}.chosen-ticket strong{font-size:22px;}.chosen-ticket b{font-size:20px;}.story-nav{height:64px;padding:0 15px;gap:12px;}.nav-country{font-size:13px;max-width:100px;}.nav-country span{font-size:10px;}.chapter{padding:90px 20px 55px;min-height:0;}.two-column{display:block;}.snapshot .narration{text-align:center;}.chapter h2{font-size:38px;}.snapshot h2{margin-bottom:16px;}.region{margin:0 0 22px;}.big-numbers{flex-direction:row;justify-content:center;gap:35px;padding:0 0 15px;}.big-numbers strong{font-size:30px;}.big-numbers span{font-size:12px;}.body-copy{max-width:100%;font-size:16px;}.quiet-note{font-size:12px;margin:12px 0 18px;}.plot-surface{padding:15px 4px 8px;border-radius:12px;}.section-intro{margin-bottom:25px;}.section-intro>p:not(.eyebrow){font-size:16px;}.outro{padding-top:65px;}.outro h2{font-size:41px;}.source-foot{font-size:11px;line-height:1.8;}.patterns>div>h2{margin-bottom:30px;}}
 	@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;}}
 
 	.comparison.chapter, .patterns.chapter {padding-block:30px 44px}
@@ -395,8 +449,23 @@
 	.choose-peer {display:grid;gap:6px;font-size:13px;color:#4a6675;max-width:100%}
 	.choose-peer select {color:#934425;font:500 15px Arial;border:1px solid #e1cbbf;border-radius:10px;padding:10px;background:white;max-width:100%}
 	.paired {padding:0;box-shadow:none}
-	.comparison .factor-disclosure {border:0;margin-top:8px;padding:0}
-	.comparison .chapter-tail {margin-top:8px}
+	.factor-inner {max-width:1030px;margin:48px auto 0;border-top:1px solid #d9e4e9;padding-top:32px}
+	@media(max-width:900px){
+		.story-nav {grid-template-columns:minmax(105px,1fr) auto}
+		.story-progress{min-width:0;width:min(60vw,450px)}
+		.story-progress-labels{gap:6px}
+		.story-progress-labels button{font-size:13px}
+		.statement-divider,.chapter-label{display:none}
+		.narrative-statement {grid-template-columns:1fr;gap:7px}
+		.narrative-bridge {padding-block:22px}
+		.chapter .chapter-question{font-size:14px}
+		.factor-inner {margin-top:32px}
+	}
+	@media(max-width:600px){
+		.story-progress-labels button{font-size:11px}
+		.story-progress{width:auto}
+		.story-nav{grid-template-columns:minmax(65px,1fr) auto}
+	}
 	@media(max-height:800px){.comparison.chapter,.patterns.chapter{padding-top:21px}.patterns>div>h2{font-size:35px}.pair-title h2{font-size:34px}}
 	@media (min-width:575px) and (max-width:845px) {
 		.pair-title{display:grid;grid-template-columns:1fr minmax(155px,30%);gap:12px;margin-bottom:12px}

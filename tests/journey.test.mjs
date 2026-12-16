@@ -138,6 +138,7 @@ test('income-neighbour ties are reproducible, proportional rescaling preserves t
 const replaceImport = (code, from, to) => code.replaceAll(`'${from}'`, JSON.stringify(to)).replaceAll(`"${from}"`, JSON.stringify(to));
 let utilCode = transpile(await source('../src/lib/explorer/util.ts'));
 utilCode = replaceImport(utilCode, 'd3', import.meta.resolve('d3'));
+const { pairedSurveyWindow } = await import(moduleUrl(utilCode));
 let componentCode = compile(await source('../src/lib/journey/PatternStory.svelte'), {
 	filename: 'PatternStory.svelte', generate: 'server'
 }).js.code;
@@ -261,4 +262,41 @@ test('each pattern explains its trajectory with a visible observation about that
 	assert.match(notes[1], /−0\.37 points in 2020–22/);
 	assert.match(notes[2], /26\.7% vs\. 54\.5%/);
 	assert.match(notes[3], /Every country ended with a higher happiness score/);
+});
+
+test('the narrative and median guides use the same paired sample for every survey window', () => {
+	function median(values) {
+		const sorted = values.toSorted((a,b) => a-b);
+		return (sorted[Math.floor((sorted.length-1)/2)] + sorted[Math.floor(sorted.length/2)]) / 2;
+	}
+	for (const year of data.years) {
+		const {points, medianGdp, medianLadder} = pairedSurveyWindow(data.countries, year);
+		const sample = data.countries.flatMap(c => c.series.filter(p =>
+			p.y === year && Number.isFinite(p.gdp) && p.gdp > 0 && Number.isFinite(p.ladder)
+		));
+		assert.equal(points.length, sample.length);
+		close(medianGdp, median(sample.map(p => p.gdp)));
+		close(medianLadder, median(sample.map(p => p.ladder)));
+	}
+	const latest = pairedSurveyWindow(data.countries, SNAPSHOT_YEAR);
+	assert.equal(latest.points.length, 144);
+	assert.equal(latest.medianGdp, 17677);
+	close(latest.medianLadder, 5.938);
+	const focus = latest.points.find(p => p.country.name === 'Costa Rica');
+	assert.equal((focus.gdp/latest.medianGdp).toFixed(1), '1.5');
+	assert.equal((focus.ladder-latest.medianLadder).toFixed(2), '1.50');
+});
+
+test('missing data do not add median lines or move another window into the story', () => {
+	const series = [
+		country('No GDP', [point(2025,null,9), point(2024,4000,7)]),
+		country('No score', [point(2025,2000,null)]),
+		country('Invalid', [point(2025,Infinity,5)]),
+		country('Valid zero score', [point(2025,1000,0)])
+	];
+	const window = pairedSurveyWindow(series, 2025);
+	assert.deepEqual(window.points.map(p => p.country.name), ['Valid zero score']);
+	assert.equal(window.medianGdp, 1000);
+	assert.equal(window.medianLadder, 0);
+	assert.deepEqual(pairedSurveyWindow(series, 2023), {points: [], medianGdp: null, medianLadder: null});
 });
