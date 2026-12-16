@@ -301,14 +301,27 @@ test('missing data do not add median lines or move another window into the story
 	assert.deepEqual(pairedSurveyWindow(series, 2023), {points: [], medianGdp: null, medianLadder: null});
 });
 
-test('Country paths renders four small multiples linked to the same country history as Group trends', () => {
-	const html = renderPattern('Costa Rica', data, true);
-	assert.equal((html.match(/class="path-choice/g) ?? []).length, 4);
-	assert.equal((html.match(/class="member-path\b(?! highlighted)/g) ?? []).length, 127);
-	assert.equal((html.match(/class="member-path highlighted/g) ?? []).length, 1);
-	assert.equal((html.match(/class="average-path/g) ?? []).length, 4);
-	assert.match(html, /GDP growth/);
-	assert.match(html, /Costa Rica versus the group median/);
-	assert.match(renderPattern('Costa Rica'), /Costa Rica versus the group median/);
-	assert.doesNotMatch(html, /\b(?:NaN|Infinity|undefined)\b/);
+test('Country paths offers four groups and shows one linked plot for the active group', () => {
+	const model = buildTrajectoryModel(data);
+	for (const group of model.clusters) {
+		const focus = group.members[0].country;
+		const html = renderPattern(focus.whrName, data, true);
+		assert.equal((html.match(/class="path-choice/g) ?? []).length, 4);
+		assert.equal((html.match(/class="active-pattern/g) ?? []).length, 1);
+		assert.equal((html.match(/class="member-path\b/g) ?? []).length, group.members.length);
+		assert.equal((html.match(/class="selected-country/g) ?? []).length, 1);
+		assert.equal((html.match(/class="average-path/g) ?? []).length, 1);
+		assert.match(html, /GDP per person growth/);
+		assert.ok(html.includes(focus.name + ' versus the group median'));
+		assert.ok(renderPattern(focus.whrName).includes(focus.name + ' versus the group median'));
+		assert.doesNotMatch(html, /\b(?:NaN|Infinity|undefined)\b/);
+	}
+});
+
+test('an unclassified country has no highlighted home path in any group', () => {
+	const html = renderPattern('Taiwan Province of China', data, true);
+	assert.match(html, /remains unclassified/);
+	assert.doesNotMatch(html, /class="(?:selected-country|home-key)/);
+	assert.match(html, /class="inspected-path/);
+	assert.match(html, /class="average-path/);
 });
