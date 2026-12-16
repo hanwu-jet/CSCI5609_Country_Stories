@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import type { Country, ExplorerData } from '../explorer/types';
 	import { signed, windowLabel } from '../explorer/util';
-	import { buildTrajectoryModel, type TrajectoryPoint } from '../explorer/trajectories';
+	import { buildTrajectoryModel, type Trajectory, type TrajectoryPoint } from '../explorer/trajectories';
 
 	let { data, country, oncompare }: {
 		data: ExplorerData;
@@ -14,6 +14,7 @@
 	let model = $derived(buildTrajectoryModel(data));
 	let home = $derived(model.clusters.find((group) => group.id === model.membership.get(country.whrName)) ?? null);
 	let pickedId = $state<string | null>(null);
+	let hoveredMember = $state<{ groupId: string; trajectory: Trajectory; point: TrajectoryPoint } | null>(null);
 	let selected = $derived(model.clusters.find((group) => group.id === pickedId) ?? home ?? model.clusters[0] ?? null);
 	let firstYear = $derived(model.years[0]);
 	let lastYear = $derived(model.years.at(-1));
@@ -94,9 +95,10 @@
 
 	{#if selected}
 		<div class="reading-key" id={`${componentId}-key`}>
-			<span>Same scales: <b>→ GDP change</b> · <b>↑ happiness change</b></span>
+			<span><b>Horizontal:</b> GDP change · <b>Vertical:</b> life-evaluation change</span>
 			<span class="line-key"><i></i> Each country <i class="mean-key"></i> Group average</span>
 		</div>
+		<p class="axis-explanation">Every chart starts at the center: countries moving right became richer, while countries moving up became happier. Thin paths show individual countries; the bold path shows the group’s average trajectory. Hover over a path for its endpoint changes.</p>
 		<div class="patterns" role="group" aria-label="Choose a trajectory pattern">
 			{#each model.clusters as group (group.id)}
 				{@const end = group.centroid.at(-1)}
@@ -105,18 +107,26 @@
 					aria-describedby={`${componentId}-key`} onclick={() => (pickedId = group.id)}>
 					<span class="choice-title">{group.label}</span>
 					<span class="membership">{home?.id === group.id ? 'Your country’s pattern' : '\u00a0'}</span>
-					<svg viewBox="0 0 232 140" aria-hidden="true">
+					<svg viewBox="0 0 232 154" aria-hidden="true">
 						{#each [yDomain[0], 0, yDomain[1]] as tick (tick)}
 							<line class="guide" class:zero={tick === 0} x1="39" x2="216" y1={y(tick)} y2={y(tick)} />
 							<text class="tick" x="31" y={y(tick)} dy="0.34em" text-anchor="end">{scaleLabel(tick)}</text>
 						{/each}
 						<line class="guide zero" x1={x(0)} x2={x(0)} y1="11" y2="110" />
-						{#each group.members as member (member.country.whrName)}<path class="member-path" d={line(member.points)} />{/each}
+						{#each group.members as member (member.country.whrName)}
+							<path class="member-path" class:highlighted={hoveredMember?.groupId === group.id && hoveredMember.trajectory.country.whrName === member.country.whrName} d={line(member.points)} />
+							<path class="member-hit-area" role="img" aria-label={`${member.country.name} trajectory`} d={line(member.points)} onmouseenter={() => { const point = member.points.at(-1); if (point) hoveredMember = { groupId: group.id, trajectory: member, point }; }} onmouseleave={() => hoveredMember = null}><title>{member.country.name}: GDP {signed(member.points.at(-1)?.gdpChange ?? 0, 1)}; life evaluation {signed(member.points.at(-1)?.happinessChange ?? 0, 2)}.</title></path>
+						{/each}
 						<path class="average-path" d={line(group.centroid)} />
 						<circle class="start-point" cx={x(0)} cy={y(0)} r="3.3" />
 						{#if end}<circle class="end-point" cx={x(end.gdpChange)} cy={y(end.happinessChange)} r="3.8" />{/if}
 						{#each [xDomain[0], 0, xDomain[1]] as tick (tick)}<text class="tick" x={x(tick)} y="132" text-anchor={tick === xDomain[0] ? 'start' : tick === xDomain[1] ? 'end' : 'middle'}>{scaleLabel(tick)}%</text>{/each}
+						<text class="axis-label" x="214" y="12" text-anchor="end">more happiness ↑</text>
+						<text class="axis-label" x="214" y="150" text-anchor="end">GDP growth →</text>
 					</svg>
+					<span class="hover-detail" class:visible={hoveredMember?.groupId === group.id}>
+						{#if hoveredMember?.groupId === group.id}<b>{hoveredMember.trajectory.country.name}</b>: GDP {signed(hoveredMember.point.gdpChange, 1)}, life evaluation {signed(hoveredMember.point.happinessChange, 2)}.{/if}
+					</span>
 					<span class="choice-action">{selected.id === group.id ? 'Exploring this pattern' : 'Explore this pattern'}</span>
 				</button>
 			{/each}
@@ -162,7 +172,7 @@
 	.line-key { display: inline-flex; align-items: center; gap: 8px; }
 	.line-key i { display: inline-block; width: 22px; height: 0; border-top: 1px solid #93b6bc; }
 	.line-key i.mean-key { border-top: 3px solid #166f75; margin-left: 12px; }
-	.patterns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+	.patterns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 	button, a, summary { -webkit-tap-highlight-color: transparent; }
 	button { font: inherit; cursor: pointer; }
 	button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #3b8f9b; outline-offset: 4px; }
@@ -174,11 +184,17 @@
 	svg { display: block; width: 100%; height: auto; margin: 13px 0 15px; overflow: visible; }
 	.guide { stroke: #e0eaf0; stroke-width: 1; }
 	.guide.zero { stroke: #c7d9df; stroke-dasharray: 3 3; }
-	.tick { fill: #768b99; font-size: 16px; }
+	.tick { fill: #768b99; font-size: 12px; }
+	.axis-label { fill: #69808f; font-size: 10px; font-weight: 600; }
 	.member-path { fill: none; stroke: #568d9d; stroke-width: 1; opacity: .2; }
+	.member-path.highlighted { stroke: #d96b5f; stroke-width: 2.5; opacity: .95; }
+	.member-hit-area { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; }
 	.average-path { fill: none; stroke: #156f76; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 	.start-point { fill: white; stroke: #156f76; stroke-width: 1.6; }
 	.end-point { fill: #156f76; stroke: white; stroke-width: 1; }
+	.axis-explanation { max-width: 850px; margin: 0 0 18px; color: #607887; font-size: 15px; line-height: 1.6; }
+	.hover-detail { display: block; min-height: 40px; margin: -3px 0 8px; padding: 8px 10px; border-radius: 8px; background: #fff7f3; color: #8a5147; font-size: 12px; line-height: 1.4; opacity: 0; transition: opacity 120ms; }
+	.hover-detail.visible { opacity: 1; }
 	.choice-action { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-top: 10px; margin-top: auto; border-top: 1px solid #dfe9ee; font-size: 14px; color: #718694; line-height: 1.4; }
 	.chosen .choice-action { color: #14746f; font-weight: 600; }
 	.group-detail { margin-top: 27px; padding: 0 2px; }
