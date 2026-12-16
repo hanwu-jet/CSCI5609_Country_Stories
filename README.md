@@ -21,7 +21,7 @@ Open the website in a desktop browser. Search **India**, choose it, then click *
 
 1. Scroll down from the jar to follow Costa Rica without choosing a country. The default comparison is Argentina, its closest GDP-per-person match by proportional distance in the 2023–25 window.
 2. Open `/journey#comparison`. Move over a timeline to preview a survey window, then click to hold it. The scatterplot, both histories, the two gaps and the median guides update together. The earlier snapshot summary stays at 2023–25. Click a background dot to compare that country at the same date. The timeline slider and country menu are keyboard alternatives.
-3. Open `/journey#patterns`. Pick a row to see its members. Hover a dot or choose a country from the menu to compare its happiness change with the group median and middle 50%. The four groups include 127 complete histories. Forty countries lack at least one paired window and remain unclassified.
+3. Open `/journey#patterns`. Pick a row in **Group trends** or switch to **Country paths** (`/journey?patterns=paths#patterns`) for four GDP–happiness plots on shared scales. Hover a path to preview a country, then click to keep it selected across both views. Hover a dot or choose a country from the menu to compare its happiness change with the group median and middle 50%. The four groups include 127 complete histories. Forty countries lack at least one paired window and remain unclassified.
 4. In `/explorer?view=trajectories&basis=change`, add up to six countries. Hover a path or factor glyph to locate its counterpart. Turn on **All paths** for context.
 
 ### Try the country survey

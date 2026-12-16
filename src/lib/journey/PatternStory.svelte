@@ -3,9 +3,10 @@
 	import { resolve } from '$app/paths';
 	import type { Country, ExplorerData } from '../explorer/types';
 	import { signed, windowLabel } from '../explorer/util';
-	import { buildTrajectoryModel, packOutcomes, type TrajectoryPoint } from '../explorer/trajectories';
+	import { buildTrajectoryModel, nearestTrajectory, packOutcomes, type TrajectoryCluster, type TrajectoryPoint } from '../explorer/trajectories';
 
-	let { data, country, oncompare }: {
+	let { data, country, oncompare, showPaths = $bindable(false) }: {
+		showPaths?: boolean;
 		data: ExplorerData;
 		country: Country;
 		oncompare: (whrName: string) => void;
@@ -14,13 +15,16 @@
 	let model = $derived(buildTrajectoryModel(data));
 	let home = $derived(model.clusters.find((group) => group.id === model.membership.get(country.whrName)) ?? null);
 	let pickedId = $state<string | null>(null);
-	let selected = $derived(model.clusters.find((group) => group.id === pickedId) ?? home ?? model.clusters[0] ?? null);
+	let previewGroup = $state<string | null>(null);
+	let pinned = $derived(model.clusters.find((group) => group.id === pickedId) ?? home ?? model.clusters[0] ?? null);
+	let selected = $derived(model.clusters.find(group => group.id === previewGroup) ?? pinned);
 	let firstYear = $derived(model.years[0]);
 	let lastYear = $derived(model.years.at(-1));
 	let period = $derived(firstYear != null && lastYear != null ? `${windowLabel(firstYear)} → ${windowLabel(lastYear)}` : 'Available survey windows');
 
 	// Start with the new country's own group; choosing another card changes only this component.
 	$effect(() => {
+		clear();
 		inspectName = null;
 		pickedId = model.membership.get(country.whrName) ?? model.clusters[0]?.id ?? null;
 	});
@@ -60,6 +64,22 @@
 		}
 		return `The group’s median happiness change was positive in ${afterStart.filter(p => p.change > 0).length} of ${afterStart.length} later windows.`;
 	});
+	let xDomain = $derived([
+		Math.floor(Math.min(-20, d3.min(points, (point) => point.gdpChange) ?? 0) / 20) * 20,
+		Math.ceil(Math.max(20, d3.max(points, (point) => point.gdpChange) ?? 0) / 20) * 20
+	]);
+	let yDomain = $derived([
+		Math.floor(Math.min(-0.5, d3.min(points, (point) => point.happinessChange) ?? 0) * 2) / 2,
+		Math.ceil(Math.max(0.5, d3.max(points, (point) => point.happinessChange) ?? 0) * 2) / 2
+	]);
+	// Every small multiple uses these same domains, including after another group is chosen.
+	let x = $derived(d3.scaleLinear().domain(xDomain).range([39, 216]));
+	let y = $derived(d3.scaleLinear().domain(yDomain).range([110, 22]));
+	const line = (values: (TrajectoryPoint | null)[]) => d3.line<TrajectoryPoint | null>()
+		.defined((point) => point !== null)
+		.x((point) => x(point!.gdpChange)).y((point) => y(point!.happinessChange))(withGaps(values.filter((p): p is TrajectoryPoint => p !== null)));
+	const scaleLabel = (value: number) => `${value > 0 ? '+' : ''}${value}`;
+
 	const yearRange = $derived([firstYear, lastYear ?? firstYear]);
 	const miniX = $derived(d3.scaleLinear().domain(yearRange).range([4,116]));
 	const windows = $derived(model.clusters.flatMap(c => c.windows));
@@ -94,11 +114,24 @@
 		tip = {x:Math.max(6,e.clientX + 265 > innerWidth ? e.clientX-260 : e.clientX+14),
 			y:e.clientY < 114 ? e.clientY+16 : e.clientY-108,title,detail};
 	}
-	function clear() { hoverIndex=null; hoveredName=null; tip=null; }
+	function clear() { hoverIndex=null; hoveredName=null; previewGroup=null; tip=null; }
+	function pinGroup(id: string) {
+		inspectName = previewGroup === id ? hoveredName : null;
+		pickedId = id;
+		clear();
+	}
+	function inspectPath(e: PointerEvent, group: TrajectoryCluster) {
+		const trajectory = nearestTrajectory(group.members, x, y, d3.pointer(e, e.currentTarget));
+		const end = trajectory?.points.at(-1);
+		if (!trajectory || !end) { clear(); return; }
+		previewGroup = group.id;
+		hoveredName = trajectory.country.whrName;
+		showTip(e, trajectory.country.name, `GDP ${signed(end.gdpChange, 1)}% · Happiness ${signed(end.happinessChange)} pts`);
+	}
 	function inspectLine(e: PointerEvent, group: typeof selected, compact=false) {
 		if (!group) return;
-		const [x] = d3.pointer(e, e.currentTarget);
-		const i = d3.bisectCenter(model.years, (compact ? miniX : timeX).invert(x));
+		const [pointerX] = d3.pointer(e, e.currentTarget);
+		const i = d3.bisectCenter(model.years, (compact ? miniX : timeX).invert(pointerX));
 		const p = group.windows[i];
 		hoverIndex = i;
 		showTip(e, windowLabel(p.year), compact
@@ -162,39 +195,84 @@
 	</header>
 
 	{#if selected && member}
-		<div class="linked-patterns">
+		<div class="linked-patterns" class:with-paths={showPaths}>
 			<div class="patterns" role="group" aria-label="Choose a trajectory pattern">
-				<p class="period">Median changes · {period}<span>Choose a row</span></p>
-				<div class="headers"><span>Pattern</span><span>GDP per person</span><span>Happiness</span></div>
-				{#each model.clusters as group (group.id)}
-					<button class="pattern-choice" class:chosen={selected.id === group.id}
-						aria-pressed={selected.id === group.id} aria-label={`Explore ${group.label}, ${group.members.length} countries. GDP ${signed(group.medianGdp,1)}%, happiness ${signed(group.medianHappiness)} points`}
-						onclick={() => { clear(); pickedId = group.id; inspectName = null; }}>
-						<span class="choice-title">{group.label}
-							<small>{group.members.length} countries{#if home?.id === group.id}<span> · Your country’s pattern</span>{/if}</small>
-						</span>
-						{#each ['growth','change'] as key}
-							{@const metric = key === 'growth' ? 'growth' : 'change'}
-							{@const y = metric === 'growth' ? growthY : changeY}
-							<span class="metric">
-								{metric === 'growth' ? signed(group.medianGdp,1) + '%' : signed(group.medianHappiness) + ' pts'}
-								<svg viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true"
-									onpointermove={e=>inspectLine(e,group,true)} onpointerleave={clear}>
-									<line class="zero" x1="4" x2="116" y1={y(0)} y2={y(0)} />
-									<path class="median" d={mini(group.windows,metric)} />
-									{#if hoverIndex !== null}
-										{@const point = group.windows[hoverIndex]}
-										<line class="hair" x1={miniX(point.year)} x2={miniX(point.year)} y1="1" y2="37"/>
-										<circle cx={miniX(point.year)} cy={y(point[metric])} r="3.6"/>
-									{:else}
-										<circle cx="116" cy={y(group.windows.at(-1)![metric])} r="3"/>
+				<div class="pattern-toolbar">
+					<div class="pattern-tabs" role="group" aria-label="Pattern display">
+						<button aria-pressed={!showPaths} onclick={() => {clear();showPaths=false}}>Group trends</button>
+						<button aria-pressed={showPaths} onclick={() => {clear();showPaths=true}}>Country paths</button>
+					</div>
+					<p class="period">{showPaths ? '' : 'Medians · '}{period}</p>
+				</div>
+				{#if showPaths}
+					<div class="path-grid" role="group" aria-label="Group trajectories">
+						{#each model.clusters as group (group.id)}
+							{@const end = group.centroid.at(-1)}
+							{@const inGroup = selected.id === group.id}
+							<button class="path-choice" class:chosen={inGroup}
+								aria-pressed={pinned?.id === group.id}
+								aria-label={`Explore ${group.label}, ${group.members.length} country paths${home?.id === group.id ? `, including ${country.name}` : ''}`}
+								aria-describedby={`${componentId}-path-key`} onclick={() => pinGroup(group.id)}>
+								<span class="path-title">{group.label}<b>{group.members.length}</b></span>
+								<svg viewBox="0 0 232 154" aria-hidden="true" onpointermove={e=>inspectPath(e,group)} onpointerleave={clear}>
+									{#each [yDomain[0], 0, yDomain[1]] as tick (tick)}
+										<line class="guide" class:zero={tick === 0} x1="39" x2="216" y1={y(tick)} y2={y(tick)} />
+										<text class="tick" x="31" y={y(tick)} dy="0.34em" text-anchor="end">{scaleLabel(tick)}</text>
+									{/each}
+									<line class="guide zero" x1={x(0)} x2={x(0)} y1="22" y2="110" />
+									{#each group.members as trajectory (trajectory.country.whrName)}
+										<path class="member-path" d={line(trajectory.points)} />
+									{/each}
+									<path class="average-path" d={line(group.centroid)} />
+									{#if inGroup}
+										<path class="member-path highlighted" d={line(member.points)} />
+										{@const last = member.points.at(-1)!}
+										<circle class="country-end" cx={x(last.gdpChange)} cy={y(last.happinessChange)} r="3.6"/>
 									{/if}
+									<circle class="start-point" cx={x(0)} cy={y(0)} r="3.3" />
+									{#if end}<circle class="end-point" cx={x(end.gdpChange)} cy={y(end.happinessChange)} r="3.8" />{/if}
+									{#each [xDomain[0], 0, xDomain[1]] as tick (tick)}
+										<text class="tick" x={x(tick)} y="126" text-anchor={tick === xDomain[1] ? 'end' : 'middle'}>{scaleLabel(tick)}%</text>
+									{/each}
+									<text class="axis-label" x="39" y="12">Happiness ↑</text>
+									<text class="axis-label" x="216" y="146" text-anchor="end">GDP growth →</text>
 								</svg>
-							</span>
+							</button>
 						{/each}
-					</button>
-				{/each}
-				<p class="group-story">{groupStory}</p>
+					</div>
+					<p class="axis-explanation" id={`${componentId}-path-key`}>From zero, right means higher GDP per person and up means greater happiness. Thin lines show countries, <b>teal</b> the group average and <strong>coral</strong> {member.country.name}. Hover to preview a path or click to keep it.</p>
+				{:else}
+					<div class="headers"><span>Pattern</span><span>GDP per person</span><span>Happiness</span></div>
+					{#each model.clusters as group (group.id)}
+						<button class="pattern-choice" class:chosen={selected.id === group.id}
+							aria-pressed={selected.id === group.id} aria-label={`Explore ${group.label}, ${group.members.length} countries. GDP ${signed(group.medianGdp,1)}%, happiness ${signed(group.medianHappiness)} points`}
+							onclick={() => pinGroup(group.id)}>
+							<span class="choice-title">{group.label}
+								<small>{group.members.length} countries{#if home?.id === group.id}<span> · Your country’s pattern</span>{/if}</small>
+							</span>
+							{#each ['growth','change'] as key}
+								{@const metric = key === 'growth' ? 'growth' : 'change'}
+								{@const y = metric === 'growth' ? growthY : changeY}
+								<span class="metric">
+									{metric === 'growth' ? signed(group.medianGdp,1) + '%' : signed(group.medianHappiness) + ' pts'}
+									<svg viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true"
+										onpointermove={e=>inspectLine(e,group,true)} onpointerleave={clear}>
+										<line class="zero" x1="4" x2="116" y1={y(0)} y2={y(0)} />
+										<path class="median" d={mini(group.windows,metric)} />
+										{#if hoverIndex !== null}
+											{@const point = group.windows[hoverIndex]}
+											<line class="hair" x1={miniX(point.year)} x2={miniX(point.year)} y1="1" y2="37"/>
+											<circle cx={miniX(point.year)} cy={y(point[metric])} r="3.6"/>
+										{:else}
+											<circle cx="116" cy={y(group.windows.at(-1)![metric])} r="3"/>
+										{/if}
+									</svg>
+								</span>
+							{/each}
+						</button>
+					{/each}
+					<p class="group-story">{groupStory}</p>
+				{/if}
 			</div>
 			<div class="group-detail" bind:clientWidth={panelWidth}>
 				<div class="detail-header"><b>Happiness change (pts)</b>
@@ -235,7 +313,7 @@
 			</div>
 		</div>
 		{@const end = member.points.at(-1)!}
-		<p class="takeaway" aria-live="polite"><b>{member.country.name}</b> changed by <b>{signed(end.happinessChange)} happiness points</b> compared with a group median of {signed(selected.medianHappiness)}. {#if happier !== selected.members.length}{happier} of {selected.members.length} countries in this group became happier.{/if}</p>
+		<p class="takeaway" aria-live="polite"><b>{member.country.name}</b> changed by <b>{signed(end.happinessChange)} happiness points</b> compared with a group median of {signed(selected.medianHappiness)}. {#if showPaths}The median GDP change across these {selected.members.length} countries was {signed(selected.medianGdp, 1)}%.{:else if happier !== selected.members.length}{happier} of {selected.members.length} countries in this group became happier.{/if}</p>
 		<p class="variation">The middle half changed by <b>{signed(selected.happinessIqr[0])} to {signed(selected.happinessIqr[1])}</b> points. The years mark the ends of survey windows. No window ends in 2013.</p>
 		{#if tip}
 			<div role="tooltip" class="pattern-tip" style:left={tip.x+'px'} style:top={tip.y+'px'}><b>{tip.title}</b>{tip.detail}</div>
@@ -256,7 +334,8 @@
 		<p>We group the whole journey, using GDP and happiness at every available survey window, rather than only its endpoints. Each country starts at zero relative to {firstYear ?? 'its first window'}: log GDP ratios and changes in life-evaluation points are scaled by their respective pooled standard deviations. This keeps the units of GDP from dominating the comparison.</p>
 		<p>The exploratory k-means model uses four groups and 32 fixed-seed starts, retaining the lowest squared error. Every observed window has equal weight. Group membership stays fixed while you explore. Four groups are a readable summary, not a demonstrated optimal number or a causal explanation.</p>
 		<p>{model.groupedCount} countries have both measures in all {model.years.length} windows; {model.excludedCount} incomplete series are unclassified. No missing values are filled in or extrapolated. This complete-case selection can leave some experiences underrepresented. Years mark the end of overlapping three-year happiness survey windows, so adjacent observations are not independent.</p>
-		<p>The two columns show median changes at each window. Dashed lines in the small charts mark zero change. Each column uses the same scale for all four groups. The dots show final happiness change, with vertical spacing used only to separate dots. The band covers the middle half of each group at each date. It describes variation among countries, not uncertainty in the median.</p>
+		<p>Country paths share both axes. Each path starts at zero change. The group average uses geometric mean GDP growth and arithmetic mean happiness change. Hover values compare the first and last windows.</p>
+		<p>The two columns in Group trends show median changes at each window. Dashed lines in the small charts mark zero change. Each column uses the same scale for all four groups. The dots show final happiness change, with vertical spacing used only to separate dots. The band covers the middle half of each group at each date. It describes variation among countries, not uncertainty in the median.</p>
 		<p>Representative buttons select the two other members nearest this group’s centroid across the same scaled GDP and happiness features used for clustering. They are real countries, not invented averages. {selected && home?.id !== selected.id ? `The pattern you are exploring does not include ${country.name}; the Explorer link retains your country as the focus and highlights the chosen group.` : 'The Explorer link retains your country and the chosen pattern for further comparison.'}</p>
 	</details>
 </section>
@@ -268,8 +347,43 @@
 	.story-heading p,.variation {color:#506c7a;margin:6px 0 0;font-size:14px}
 	.linked-patterns {display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:40px;padding:20px 24px;background:white;border-radius:18px 18px 0 0}
 	.patterns,.group-detail {min-width:0}
-	.period {font-size:15px;margin:4px 0 16px;font-weight:600}
-	.period span {float:right;font-size:13px;color:#55727e;font-weight:400}
+	.pattern-toolbar {display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;margin-bottom:8px}
+	.period {font-size:13px;margin:0;color:#486774;font-variant-numeric:tabular-nums}
+	.pattern-tabs {display:inline-flex;gap:2px;padding:3px;background:#eef4f4;border-radius:8px}
+	.pattern-tabs button {font:bold 13px Arial;color:#496572;border:0;background:transparent;padding:7px 10px;border-radius:6px}
+	.pattern-tabs button:hover {color:#046662}
+	.pattern-tabs button[aria-pressed="true"] {background:white;color:#046662;box-shadow:0 1px 4px #153c4719}
+	.path-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+	.path-choice {display:flex;flex-direction:column;text-align:left;min-width:0;border:1px solid #deeaed;border-radius:9px;padding:7px 9px 2px;color:inherit;background:white}
+	.path-choice:hover {background:#f4faf9;border-color:#a7c8c7}
+	.path-choice.chosen {border-color:#108679;background:#f0f9f7}
+	.path-title {display:flex;justify-content:space-between;width:100%;gap:6px;min-height:32px;font:bold 13px/1.25 Arial}
+	.path-title b {color:#08776d}
+	.path-choice svg {width:100%;height:132px}
+	.path-choice .guide {stroke:#e0eaf0;stroke-width:1}
+	.path-choice .zero {stroke:#91aeb4;stroke-dasharray:3 3}
+	.path-choice .tick {fill:#526e7b;font-size:12px}
+	.axis-label {fill:#476976;font-size:12px;font-weight:600}
+	.member-path {fill:none;stroke:#568d9d;stroke-width:1;opacity:.28}
+	.member-path.highlighted {stroke:#c14e32;stroke-width:2.3;opacity:1}
+	.average-path {fill:none;stroke:#156f76;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+	.start-point {fill:white;stroke:#156f76;stroke-width:1.6}
+	.end-point {fill:#156f76;stroke:white;stroke-width:1}
+	.country-end {fill:#c14e32;stroke:white;stroke-width:1}
+	.axis-explanation {margin:8px 0 0;color:#4f6c78;font-size:13px;line-height:1.45}
+	.axis-explanation b {color:#126962}
+	.axis-explanation strong {color:#ad4329}
+	@container (max-width:960px) {
+		.pattern-tabs button{font-size:12px;padding:6px 8px}
+		.path-choice {padding-inline:6px}
+		.path-title {font-size:12px}
+		.path-choice svg {height:auto}
+	}
+	@container (max-width:855px) {
+		.linked-patterns.with-paths {grid-template-columns:minmax(0,1fr)}
+		.with-paths .group-detail::before {display:none}
+		.path-choice svg {height:142px}
+	}
 	.group-story {font-size:14px;line-height:1.4;color:#21545b;margin:10px 6px 0}
 	.headers,.pattern-choice {display:grid;grid-template-columns:minmax(0,1.42fr) repeat(2,minmax(0,1fr));gap:14px;padding:6px 12px;text-align:left}
 	.headers {font-size:13px;color:#55727e}
@@ -332,8 +446,8 @@
 		.group-detail::before{left:-10px}
 		.headers,.pattern-choice{padding:4px 5px;grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,1fr));gap:5px}
 		.choice-title,.metric,.headers,.choice-title small,.hint,.legend,.detail-header{font-size:12px}
-		.choice-title small span,.period span{display:none}
-		.period {font-size:13px;margin-bottom:6px}
+		.choice-title small span{display:none}
+		.period {font-size:12px}
 		.pattern-choice{min-height:74px}
 		.group-story {font-size:13px;margin-inline:3px}
 		.legend {gap:5px 8px;margin-top:5px;padding-top:8px}

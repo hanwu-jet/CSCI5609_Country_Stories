@@ -150,10 +150,10 @@ for (const [from, to] of [
 	['../explorer/trajectories', modelUrl]
 ]) componentCode = replaceImport(componentCode, from, to);
 const { default: PatternStory } = await import(moduleUrl(componentCode));
-const renderPattern = (countryName, input = data) => {
+const renderPattern = (countryName, input = data, showPaths = false) => {
 	const focus = input.countries.find((c) => c.whrName === countryName);
 	assert.ok(focus, `fixture has no WHR country named ${countryName}`);
-	return render(PatternStory, { props: { data: input, country: focus, oncompare: () => {} } }).body;
+	return render(PatternStory, { props: { data: input, country: focus, showPaths, oncompare: () => {} } }).body;
 };
 
 test('PatternStory renders real nearest-centroid peers and excludes the focused country from peer actions', () => {
@@ -299,4 +299,16 @@ test('missing data do not add median lines or move another window into the story
 	assert.equal(window.medianGdp, 1000);
 	assert.equal(window.medianLadder, 0);
 	assert.deepEqual(pairedSurveyWindow(series, 2023), {points: [], medianGdp: null, medianLadder: null});
+});
+
+test('Country paths renders four small multiples linked to the same country history as Group trends', () => {
+	const html = renderPattern('Costa Rica', data, true);
+	assert.equal((html.match(/class="path-choice/g) ?? []).length, 4);
+	assert.equal((html.match(/class="member-path\b(?! highlighted)/g) ?? []).length, 127);
+	assert.equal((html.match(/class="member-path highlighted/g) ?? []).length, 1);
+	assert.equal((html.match(/class="average-path/g) ?? []).length, 4);
+	assert.match(html, /GDP growth/);
+	assert.match(html, /Costa Rica versus the group median/);
+	assert.match(renderPattern('Costa Rica'), /Costa Rica versus the group median/);
+	assert.doesNotMatch(html, /\b(?:NaN|Infinity|undefined)\b/);
 });

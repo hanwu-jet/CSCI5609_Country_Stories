@@ -20,6 +20,7 @@
 	let year = $state(SNAPSHOT_YEAR);
 	let compareYear = $state(SNAPSHOT_YEAR);
 	let example = $state(false);
+	let showPaths = $state(false);
 	let comparisonChart = $state<{ pauseStory: () => void }>();
 	let scrollY = $state(0);
 	let heroHeight = $state(800);
@@ -64,7 +65,9 @@
 		fetch(asset('data/explorer.json'), {signal:controller.signal}).then(r => { if(!r.ok) throw Error('The country data could not be loaded.'); return r.json(); }).then(async (value: ExplorerData) => {
 			if (controller.signal.aborted) return;
 			data = value;
-			const requested = new URLSearchParams(location.search).get('country');
+			const params = new URLSearchParams(location.search);
+			showPaths = params.get('patterns') === 'paths';
+			const requested = params.get('country');
 			const initial = value.countries.find(c => c.whrName === requested || c.name === requested);
 			const start = initial ?? value.countries.find(c => c.whrName === 'Costa Rica') ?? value.countries[0];
 			if (!start) return;
@@ -325,7 +328,7 @@
 			<div class="chapter-inner">
 				<p class="chapter-question"><span class="chapter-label">From one story to many</span> Which countries moved in similar directions?</p>
 				<h2 id="patterns-heading" tabindex="-1">Different countries. <em>Shared directions.</em></h2>
-				<PatternStory {data} {country} oncompare={name => {compare(name); go('comparison');}} />
+				<PatternStory {data} {country} bind:showPaths oncompare={name => {compare(name); go('comparison');}} />
 			</div>
 		</section>
 		<section class="outro"><p class="eyebrow">KEEP THE QUESTION OPEN</p><h2>There’s more<br/>inside the jar.</h2><p>Explore six countries together, inspect the factors, or try drawing a trajectory before seeing the answer.</p><div class="outro-actions"><a class="primary" href={explorerUrl}>Open the full Explorer</a><a class="secondary" href={`${resolve('/bonus')}?mode=draw`}>Try Draw the Ending</a><button class="text-button" onclick={() => go('jar')}>Pick another marble</button></div><p class="source-foot">World Happiness Report 2026 · World Bank WDI · <button class="text-button" onclick={openAbout}>Sources &amp; design notes</button></p></section>

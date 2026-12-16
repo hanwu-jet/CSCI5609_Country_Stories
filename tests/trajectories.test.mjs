@@ -9,7 +9,7 @@ const source = await readFile(new URL('../src/lib/explorer/trajectories.ts', imp
 const compiled = ts.transpileModule(source, {
 	compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
 }).outputText;
-const { buildTrajectoryModel, packOutcomes } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const { buildTrajectoryModel, nearestTrajectory, packOutcomes } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 const realData = JSON.parse(await readFile(new URL('../static/data/explorer.json', import.meta.url), 'utf8'));
 const clone = (value) => structuredClone(value);
 const valid = (p) => p && Number.isFinite(p.gdp) && p.gdp > 0 && Number.isFinite(p.ladder);
@@ -226,4 +226,21 @@ test('distribution dots preserve the x axis and stay disjoint at several widths,
 	}
 	check(Array(42).fill(50));
 	check([]);
+});
+
+test('hover picks the closest visible country segment and respects breaks and end points', () => {
+	const project = v => v;
+	const path = (height, last = 2012) => ({ points: [
+		{ year: 2011, gdpChange: 0, happinessChange: height },
+		{ year: last, gdpChange: 100, happinessChange: height }
+	] });
+	const a = path(0);
+	const b = path(4);
+	const hover = (members, x, y) => nearestTrajectory(members, project, project, [x, y]);
+	assert.equal(hover([a, b], 35, 0.5), a);
+	assert.equal(hover([a, b], 35, 3.5), b);
+	assert.equal(hover([a, b], 102, 0.5), a);
+	assert.equal(hover([a, b], 35, 23), null);
+	assert.equal(hover([a, b], 115, 3), null);
+	assert.equal(hover([path(0, 2014)], 35, 0.1), null);
 });

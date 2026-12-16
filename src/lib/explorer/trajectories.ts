@@ -196,3 +196,31 @@ export function packOutcomes(xs: number[], height: number) {
 	const step = height / Math.max(1,xs.length);
 	return {radius: step * .4, offsets: xs.map((_,i) => step*(i+.5)-height/2)};
 }
+
+/** Hit-test country paths in the same coordinate system as the plotted small multiples. */
+export function nearestTrajectory(
+	members: Trajectory[], x: (change: number) => number, y: (change: number) => number,
+	pointer: [number, number], tolerance = 7
+): Trajectory | null {
+	let best: Trajectory | null = null;
+	let bestDistance = tolerance * tolerance;
+	for (const trajectory of members) {
+		let previous: TrajectoryPoint | null = null;
+		for (const p of trajectory.points) {
+			if (!p) { previous = null; continue; }
+			// Hit-test only real segments. A gap in the survey calendar breaks the line.
+			const a = previous && previous.year + 1 === p.year ? previous : p;
+			const ax = x(a.gdpChange), ay = y(a.happinessChange);
+			const dx = x(p.gdpChange) - ax, dy = y(p.happinessChange) - ay;
+			const mx = pointer[0] - ax, my = pointer[1] - ay;
+			const t = Math.max(0, Math.min(1, (mx * dx + my * dy) / (dx * dx + dy * dy || 1)));
+			const distance = (mx - t * dx) ** 2 + (my - t * dy) ** 2;
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = trajectory;
+			}
+			previous = p;
+		}
+	}
+	return best;
+}
