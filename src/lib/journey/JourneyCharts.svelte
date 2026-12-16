@@ -228,6 +228,8 @@
 	let relationX = $derived(d3.scaleLog().domain(relationDomain).range([62, relationRight]));
 	let relationY = $derived(d3.scaleLinear().domain([0, 10]).range([relationBottom, relationTop]));
 	let relationTicks = $derived((width < 560 ? [1000, 10000, 100000] : [500, 1000, 3000, 10000, 30000, 100000, 300000]).filter((v) => v >= relationDomain[0] && v <= relationDomain[1]));
+	let relationMedianGdp = $derived(d3.median(relationshipPoints, (point) => point.gdp) ?? null);
+	let relationMedianLadder = $derived(d3.median(relationshipPoints, (point) => point.ladder) ?? null);
 	let highlights = $derived(current.filter((track) => track.gdp != null && track.ladder != null));
 	const overlaps = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
 		a.x < b.x + b.width + 6 && a.x + a.width + 6 > b.x && a.y < b.y + b.height + 5 && a.y + a.height + 5 > b.y;
@@ -316,6 +318,12 @@
 			<text class="plot-title" x="0" y="15">Life evaluation · 0–10</text>
 			{#each [0, 2, 4, 6, 8, 10] as tick}<line class="grid" x1="62" x2={relationRight} y1={relationY(tick)} y2={relationY(tick)} /><text class="tick" x="51" y={relationY(tick)} dy=".34em" text-anchor="end">{tick}</text>{/each}
 			{#each relationTicks as tick}<line class="vertical-grid" x1={relationX(tick)} x2={relationX(tick)} y1={relationTop} y2={relationBottom} /><text class="tick x-tick" x={relationX(tick)} y={relationBottom + 25} text-anchor="middle">{money(tick)}</text>{/each}
+			{#if relationMedianGdp != null && relationMedianLadder != null}
+				<line class="median-guide" x1={relationX(relationMedianGdp)} x2={relationX(relationMedianGdp)} y1={relationTop} y2={relationBottom} />
+				<line class="median-guide" x1="62" x2={relationRight} y1={relationY(relationMedianLadder)} y2={relationY(relationMedianLadder)} />
+				<text class="median-label" x={relationX(relationMedianGdp) + 5} y={relationBottom - 7}>Median GDP</text>
+				<text class="median-label" x="67" y={relationY(relationMedianLadder) - 6}>Median life evaluation</text>
+			{/if}
 			{#each relationshipPoints as point (point.country.whrName)}
 				{#if !tracks.some((track) => track.country.whrName === point.country.whrName)}<circle class="context-dot" cx={relationX(point.gdp)} cy={relationY(point.ladder)} r="3.5"><title>{point.country.name} · {windowLabel(year)}: GDP per person {formatGdp(point.gdp)} PPP; life evaluation {formatScore(point.ladder)} out of 10.</title></circle>{/if}
 			{/each}
@@ -373,6 +381,8 @@
 	.plot-unit { fill: #84939F; font-size: 12px; }
 	.grid { stroke: #E6EDEF; stroke-width: 1; }
 	.vertical-grid { stroke: #EDF2F4; stroke-width: 1; }
+	.median-guide { stroke: #D96B5F; stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .85; }
+	.median-label { fill: #B5524A; font-size: 11px; font-weight: 700; paint-order: stroke; stroke: white; stroke-width: 3px; }
 	.tick { fill: #7A8E9A; font-size: 14px; font-variant-numeric: tabular-nums; }
 	.x-tick { font-size: 12px; }
 	.time-guide { stroke: #6D8693; stroke-width: 1; stroke-dasharray: 3 4; opacity: .5; }
