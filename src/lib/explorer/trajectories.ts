@@ -16,6 +16,7 @@ export type TrajectoryCluster = {
 	color: string;
 	members: Trajectory[];
 	centroid: TrajectoryPoint[];
+	windows: { year: number; growth: number; change: number; lower: number; upper: number }[];
 	medianGdp: number;
 	medianHappiness: number;
 	happinessIqr: [number, number];
@@ -132,6 +133,13 @@ export function buildTrajectoryModel(data: ExplorerData): TrajectoryModel {
 		const endGdp = members.map((t) => t.points.at(-1)!.gdpChange);
 		return {
 			members,
+			windows: years.map((year, i) => {
+				const happiness = members.map(t => t.points[i]!.happinessChange);
+				return {
+					year, growth: quantile(members.map(t => t.points[i]!.gdpChange), .5),
+					change: quantile(happiness, .5), lower: quantile(happiness, .25), upper: quantile(happiness, .75)
+				};
+			}),
 			centroid: years.map((year, i) => ({
 				year,
 				gdp: mean(members.map((t) => t.points[i]!.gdp)),
@@ -160,4 +168,31 @@ export function buildTrajectoryModel(data: ExplorerData): TrajectoryModel {
 	const model = { years, trajectories, clusters, membership, excludedCount: trajectories.length - eligible.length, groupedCount: eligible.length };
 	cache.set(data, model);
 	return model;
+}
+
+/** Preserve the exact x value. Only y offsets encode packing, never a second variable. */
+export function packOutcomes(xs: number[], height: number) {
+	const order = xs.map((x,i) => ({x,i})).sort((a,b) => a.x - b.x);
+	for (let radius = 6; radius > 0; radius -= .25) {
+		const spacing = radius * 2 + 2;
+		const placed: { x: number; y: number; i: number }[] = [];
+		for (const item of order) {
+			const close = placed.filter(p => item.x - p.x < spacing);
+			const candidates = [0];
+			for (const other of close) {
+				const dy = Math.sqrt(spacing ** 2 - (item.x - other.x) ** 2) + .01;
+				candidates.push(other.y + dy, other.y - dy);
+			}
+			const y = candidates.sort((a,b)=>Math.abs(a)-Math.abs(b)).find(offset =>
+				Math.abs(offset) + radius + 1 <= height / 2 &&
+				close.every(p => Math.hypot(item.x-p.x, offset-p.y) >= spacing)
+			);
+			if (y === undefined) break;
+			placed.push({...item, y});
+		}
+		if (placed.length === xs.length) return {radius, offsets: placed.sort((a,b)=>a.i-b.i).map(p=>p.y)};
+	}
+	// Even a group in which all countries have identical values must remain reachable.
+	const step = height / Math.max(1,xs.length);
+	return {radius: step * .4, offsets: xs.map((_,i) => step*(i+.5)-height/2)};
 }

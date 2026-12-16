@@ -18,7 +18,7 @@
 	let data = $state<ExplorerData | null>(null);
 	let world = $state<World | null>(null);
 	let error = $state('');
-	let tip = $state<{ c: Country; x: number; y: number } | null>(null);
+	let tip = $state<{ c: Country; x: number; y: number; year?: number } | null>(null);
 	let root: HTMLElement;
 	let search = $state('');
 	let view = $state<'overview' | 'trajectories' | 'measures' | 'regions'>('overview');
@@ -110,12 +110,12 @@
 	let nActive = $derived(data ? data.countries.filter(active).length : 0);
 	let filtering = $derived(filters.length > 0 || explorer.region != null || explorer.cluster != null);
 
-	function onhover(c: Country | null, ev?: MouseEvent) {
+	function onhover(c: Country | null, ev?: MouseEvent, year?: number) {
 		explorer.hovered = c?.whrName ?? null;
 		if (!c || !ev || !root) return (tip = null);
-		tip = { c, x: Math.max(8, Math.min(ev.clientX + 16, window.innerWidth - 286)), y: Math.max(8, Math.min(ev.clientY + 16, window.innerHeight - 190)) };
+		tip = { c, year, x: Math.max(8, Math.min(ev.clientX + 16, window.innerWidth - 286)), y: Math.max(8, Math.min(ev.clientY + 16, window.innerHeight - 190)) };
 	}
-	let tipPoint = $derived(tip ? pointAt(tip.c, explorer.year) : undefined);
+	let tipPoint = $derived(tip ? pointAt(tip.c, tip.year ?? explorer.year) : undefined);
 
 	// play through the survey windows
 	let yearIdx = $derived(data ? data.years.indexOf(explorer.year) : 0);
@@ -235,7 +235,7 @@
 		</div>
 		<footer><span>World Happiness Report 2026 · World Bank WDI · Natural Earth</span><span>Direct Labels · CSCI 5609</span></footer>
 		{#if tip}
-			<div class="tip" style="left:{tip.x}px; top:{tip.y}px"><p class="tip-name">{tip.c.name}</p>{#if tipPoint}<p><b>{tipPoint.ladder.toFixed(2)}</b> life evaluation · {windowLabel(explorer.year)}</p>{#if tipPoint.gdp}<p>GDP per capita <b>{money(tipPoint.gdp)}</b></p>{/if}{:else}<p>No survey in {windowLabel(explorer.year)}</p>{/if}<p class="muted">{tip.c.region}</p></div>
+			<div class="tip" role="tooltip" style="left:{tip.x}px; top:{tip.y}px"><p class="tip-name">{tip.c.name}</p>{#if tipPoint}<p><b>{tipPoint.ladder.toFixed(2)}</b> life evaluation · {windowLabel(tipPoint.y)}</p>{#if tipPoint.gdp}<p>GDP per capita <b>{money(tipPoint.gdp)}</b></p>{/if}{:else}<p>No survey in {windowLabel(explorer.year)}</p>{/if}<p class="muted">{tip.c.region}</p></div>
 		{/if}
 	{/if}
 </main>
@@ -261,6 +261,13 @@
 	@media(max-width:600px){.page{padding:14px 10px;}h1{font-size:25px;}.subtitle{font-size:13px;line-height:1.5;}.overview{grid-template-columns:1fr;}.map-card{border-right:0;border-bottom:1px solid #e8eef3;padding:0 0 20px;}.year{min-width:170px;}.toolbar{gap:8px;padding:10px;}.toolbar select{flex:1 1 140px;max-width:none;}.search{flex:1 1 140px;width:auto;}.toolbar .year{flex:1 1 190px;min-width:170px;}.selection-strip{padding:8px 10px;}.story-callout{flex-direction:column;align-items:flex-start;}.view-tabs{gap:16px;}.view-tabs button{min-height:46px;}footer{flex-direction:column;gap:3px;}}
 	@media(min-width:901px) and (max-height:850px){
 		.page{padding-top:14px;}.eyebrow{display:none;}.hero{margin-bottom:12px;}h1{font-size:28px;}.subtitle{margin-top:6px;font-size:13px;}.toolbar{padding:7px 12px;}.selection-strip{padding:5px 12px;}.workspace{margin-top:12px;}.view-tabs,.rail-tabs{min-height:44px;}.canvas{padding:14px 18px;}.chart-heading h2{font-size:17px;margin:5px 0 9px;}.chart-options{margin-bottom:2px;}.chart-note{font-size:12px;}.story-callout{margin-top:12px;padding:10px 12px;}
+	}
+	@media(min-width:901px) and (max-height:790px){
+		.page {padding-top:8px}
+		.hero {margin-bottom:8px}
+		.workspace {margin-top:8px}
+		.view-tabs,.rail-tabs {min-height:39px}
+		.canvas,.rail-content {padding-block:10px}
 	}
 	@media(prefers-reduced-motion:reduce){:global(.explorer-root *){transition:none!important;animation:none!important;}}
 </style>

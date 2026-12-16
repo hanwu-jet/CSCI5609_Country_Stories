@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import type { Country, ExplorerData } from '../explorer/types';
 	import { signed, windowLabel } from '../explorer/util';
-	import { buildTrajectoryModel, type TrajectoryPoint } from '../explorer/trajectories';
+	import { buildTrajectoryModel, packOutcomes, type TrajectoryPoint } from '../explorer/trajectories';
 
 	let { data, country, oncompare }: {
 		data: ExplorerData;
@@ -21,26 +21,100 @@
 
 	// Start with the new country's own group; choosing another card changes only this component.
 	$effect(() => {
+		inspectName = null;
 		pickedId = model.membership.get(country.whrName) ?? model.clusters[0]?.id ?? null;
 	});
 
 	let complete = $derived(model.trajectories.filter((trajectory) => trajectory.complete));
 	let points = $derived(complete.flatMap((trajectory) => trajectory.points.filter((point): point is TrajectoryPoint => point !== null)));
-	let xDomain = $derived([
-		Math.floor(Math.min(-20, d3.min(points, (point) => point.gdpChange) ?? 0) / 20) * 20,
-		Math.ceil(Math.max(20, d3.max(points, (point) => point.gdpChange) ?? 0) / 20) * 20
-	]);
-	let yDomain = $derived([
-		Math.floor(Math.min(-0.5, d3.min(points, (point) => point.happinessChange) ?? 0) * 2) / 2,
-		Math.ceil(Math.max(0.5, d3.max(points, (point) => point.happinessChange) ?? 0) * 2) / 2
-	]);
-	// Every small multiple uses these same domains, including after another group is chosen.
-	let x = $derived(d3.scaleLinear().domain(xDomain).range([39, 216]));
-	let y = $derived(d3.scaleLinear().domain(yDomain).range([110, 11]));
-	const line = (values: (TrajectoryPoint | null)[]) => d3.line<TrajectoryPoint | null>()
-		.defined((point) => point !== null)
-		.x((point) => x(point!.gdpChange)).y((point) => y(point!.happinessChange))(values);
-	const scaleLabel = (value: number) => `${value > 0 ? '+' : ''}${value}`;
+	let inspectName = $state<string | null>(null);
+	let hoveredName = $state<string | null>(null);
+	let hoverIndex = $state<number | null>(null);
+	let tip = $state<{ x:number; y:number; title:string; detail:string } | null>(null);
+	let panelWidth = $state(440);
+	let member = $derived(selected?.members.find(t => t.country.whrName === (hoveredName ?? inspectName ?? country.whrName)) ??
+		selected?.members.find(t => t.country.whrName === representatives[0]?.country.whrName) ?? selected?.members[0]);
+	let happier = $derived(selected?.members.filter(t => t.points.at(-1)!.happinessChange > 0).length ?? 0);
+	let gainGroups = $derived(model.clusters.filter(g => g.medianHappiness > 0).length);
+	let growthGroups = $derived(model.clusters.filter(g => g.medianGdp > 0).length);
+	// Explain a feature of the selected path, including intermediate windows.
+	const groupStory = $derived.by(() => {
+		if (!selected) return '';
+		const afterStart = selected.windows.slice(1);
+		const trough = d3.least(afterStart, d => d.change);
+		const strongest = model.clusters.every(g => g.medianGdp <= selected!.medianGdp &&
+			g.medianHappiness <= selected!.medianHappiness);
+		if (strongest && selected.medianHappiness > 0 && selected.medianGdp > 0) {
+			return 'This group had the largest median gains in both measures. ' +
+				(happier === selected.members.length ? 'Every country ended with a higher happiness score.' : '');
+		}
+		if (afterStart.every(p => p.change < 0 && p.growth > 0)) {
+			return 'In every later window the median GDP change was positive, while the median happiness change stayed negative.';
+		}
+		if (trough && trough.change < selected.medianHappiness && selected.medianHappiness < 0) {
+			return `The median happiness change reached a low of ${signed(trough.change)} points in ${windowLabel(trough.year)}. It recovered to ${signed(selected.medianHappiness)} by ${windowLabel(selected.windows.at(-1)!.year)}.`;
+		}
+		const faster = model.clusters.find(g => g.medianGdp > selected!.medianGdp && g.medianHappiness < 0);
+		if (faster && selected.medianHappiness > 0) {
+			return `Happiness rose here even though median GDP growth was lower than in a group where happiness fell (${selected.medianGdp.toFixed(1)}% vs. ${faster.medianGdp.toFixed(1)}%).`;
+		}
+		return `The group’s median happiness change was positive in ${afterStart.filter(p => p.change > 0).length} of ${afterStart.length} later windows.`;
+	});
+	const yearRange = $derived([firstYear, lastYear ?? firstYear]);
+	const miniX = $derived(d3.scaleLinear().domain(yearRange).range([4,116]));
+	const windows = $derived(model.clusters.flatMap(c => c.windows));
+	function domain(values:number[]) {
+		return [Math.min(0, ...values), Math.max(.01, ...values)];
+	}
+	const growthY = $derived(d3.scaleLinear().domain(domain(windows.map(p=>p.growth))).range([34,4]));
+	const changeY = $derived(d3.scaleLinear().domain(domain(windows.map(p=>p.change))).range([34,4]));
+	const timeX = $derived(d3.scaleLinear().domain(yearRange).range([38, panelWidth - 22]));
+	const detailY = $derived(d3.scaleLinear().domain(domain(selected?.members.flatMap(t=>t.points.map(p=>p!.happinessChange)) ?? [])).nice(4).range([143,15]));
+	const endX = $derived(d3.scaleLinear().domain(domain(complete.map(t=>t.points.at(-1)!.happinessChange))).nice(5).range([20,panelWidth - 20]));
+	const endPositions = $derived(selected?.members.map(t=>endX(t.points.at(-1)!.happinessChange)) ?? []);
+	const packed = $derived(packOutcomes(endPositions,82));
+
+	// A missing survey window breaks paths and bands in exactly the same place.
+	type Sample = { year:number; growth:number; change:number; lower:number; upper:number };
+	function withGaps<T extends {year:number}>(rows:T[]) {
+		return rows.flatMap((r,i): (T|null)[] => i && r.year>rows[i-1].year+1 ? [null,r] : [r]);
+	}
+	function mini(rows:Sample[], key:'growth'|'change') {
+		const y = key === 'growth' ? growthY : changeY;
+		return d3.line<Sample|null>().defined(Boolean).x(p=>miniX(p!.year)).y(p=>y(p![key]))(withGaps(rows));
+	}
+	const detailRows = $derived(withGaps(selected?.windows ?? []));
+	const band = $derived(d3.area<Sample|null>().defined(Boolean).x(p=>timeX(p!.year))
+		.y0(p=>detailY(p!.lower)).y1(p=>detailY(p!.upper))(detailRows));
+	const middle = $derived(d3.line<Sample|null>().defined(Boolean).x(p=>timeX(p!.year))
+		.y(p=>detailY(p!.change))(detailRows));
+	const trace = $derived(d3.line<TrajectoryPoint|null>().defined(Boolean).x(p=>timeX(p!.year))
+		.y(p=>detailY(p!.happinessChange))(withGaps(member?.points.filter((p): p is TrajectoryPoint=>!!p) ?? [])));
+	function showTip(e:PointerEvent,title:string,detail:string) {
+		tip = {x:Math.max(6,e.clientX + 265 > innerWidth ? e.clientX-260 : e.clientX+14),
+			y:e.clientY < 114 ? e.clientY+16 : e.clientY-108,title,detail};
+	}
+	function clear() { hoverIndex=null; hoveredName=null; tip=null; }
+	function inspectLine(e: PointerEvent, group: typeof selected, compact=false) {
+		if (!group) return;
+		const [x] = d3.pointer(e, e.currentTarget);
+		const i = d3.bisectCenter(model.years, (compact ? miniX : timeX).invert(x));
+		const p = group.windows[i];
+		hoverIndex = i;
+		showTip(e, windowLabel(p.year), compact
+			? `Median GDP ${signed(p.growth,1)}% · Happiness ${signed(p.change)} pts`
+			: `${member?.country.name} ${signed(member!.points[i]!.happinessChange)} pts · Median ${signed(p.change)} pts`);
+	}
+	function inspectDot(e: PointerEvent, pin = false) {
+		const [x,y] = d3.pointer(e,e.currentTarget);
+		const distances=endPositions.map((px,i)=>Math.hypot(px-x,64+packed.offsets[i]-y));
+		const i=d3.minIndex(distances);
+		if (i<0 || distances[i]>12) {clear();return;}
+		const t=selected!.members[i], end=t.points.at(-1)!;
+		hoveredName=t.country.whrName;
+		if (pin) inspectName=hoveredName;
+		showTip(e,t.country.name,`GDP ${signed(end.gdpChange,1)}% · Happiness ${signed(end.happinessChange)} pts`);
+	}
 
 	// Match the clustering metric exactly: one pooled population SD per channel,
 	// across complete countries and all windows. Do not normalize each country separately.
@@ -79,64 +153,99 @@
 	});
 </script>
 
+<svelte:window onscroll={clear} onblur={clear} />
 <section class="pattern-story" aria-labelledby={`${componentId}-heading`}>
 	<header class="story-heading">
-		<h2 id={`${componentId}-heading`}>
-			{#if home}{country.name} is grouped under “{home.label}”.
-			{:else}{country.name} doesn’t have enough data to join a pattern.{/if}
-		</h2>
-		{#if home}
-			<p>These groups describe changes over time. Choose a pattern to explore the countries behind it.</p>
-		{:else}
-			<p>At least one survey window lacks GDP or happiness data. {country.name} remains unclassified; you can still explore the groups below.</p>
-		{/if}
+		<h2 id={`${componentId}-heading`}>Median GDP per person rose in {growthGroups} of {model.clusters.length} groups. Median happiness rose in {gainGroups}.</h2>
+		<p>{#if home}{country.name} belongs to “{home.label}”. Which countries went against their group’s trend?
+			{:else}{country.name} remains unclassified because at least one window lacks GDP or happiness. Explore the {model.groupedCount} complete histories below.{/if}</p>
 	</header>
 
-	{#if selected}
-		<div class="reading-key" id={`${componentId}-key`}>
-			<span>Same scales: <b>→ GDP change</b> · <b>↑ happiness change</b></span>
-			<span class="line-key"><i></i> Each country <i class="mean-key"></i> Group average</span>
-		</div>
-		<div class="patterns" role="group" aria-label="Choose a trajectory pattern">
-			{#each model.clusters as group (group.id)}
-				{@const end = group.centroid.at(-1)}
-				<button class="pattern-choice" class:chosen={selected.id === group.id}
-					aria-pressed={selected.id === group.id} aria-label={`Explore ${group.label}${home?.id === group.id ? `, including ${country.name}` : ''}`}
-					aria-describedby={`${componentId}-key`} onclick={() => (pickedId = group.id)}>
-					<span class="choice-title">{group.label}</span>
-					<span class="membership">{home?.id === group.id ? 'Your country’s pattern' : '\u00a0'}</span>
-					<svg viewBox="0 0 232 140" aria-hidden="true">
-						{#each [yDomain[0], 0, yDomain[1]] as tick (tick)}
-							<line class="guide" class:zero={tick === 0} x1="39" x2="216" y1={y(tick)} y2={y(tick)} />
-							<text class="tick" x="31" y={y(tick)} dy="0.34em" text-anchor="end">{scaleLabel(tick)}</text>
+	{#if selected && member}
+		<div class="linked-patterns">
+			<div class="patterns" role="group" aria-label="Choose a trajectory pattern">
+				<p class="period">Median changes · {period}<span>Choose a row</span></p>
+				<div class="headers"><span>Pattern</span><span>GDP per person</span><span>Happiness</span></div>
+				{#each model.clusters as group (group.id)}
+					<button class="pattern-choice" class:chosen={selected.id === group.id}
+						aria-pressed={selected.id === group.id} aria-label={`Explore ${group.label}, ${group.members.length} countries. GDP ${signed(group.medianGdp,1)}%, happiness ${signed(group.medianHappiness)} points`}
+						onclick={() => { clear(); pickedId = group.id; inspectName = null; }}>
+						<span class="choice-title">{group.label}
+							<small>{group.members.length} countries{#if home?.id === group.id}<span> · Your country’s pattern</span>{/if}</small>
+						</span>
+						{#each ['growth','change'] as key}
+							{@const metric = key === 'growth' ? 'growth' : 'change'}
+							{@const y = metric === 'growth' ? growthY : changeY}
+							<span class="metric">
+								{metric === 'growth' ? signed(group.medianGdp,1) + '%' : signed(group.medianHappiness) + ' pts'}
+								<svg viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true"
+									onpointermove={e=>inspectLine(e,group,true)} onpointerleave={clear}>
+									<line class="zero" x1="4" x2="116" y1={y(0)} y2={y(0)} />
+									<path class="median" d={mini(group.windows,metric)} />
+									{#if hoverIndex !== null}
+										{@const point = group.windows[hoverIndex]}
+										<line class="hair" x1={miniX(point.year)} x2={miniX(point.year)} y1="1" y2="37"/>
+										<circle cx={miniX(point.year)} cy={y(point[metric])} r="3.6"/>
+									{:else}
+										<circle cx="116" cy={y(group.windows.at(-1)![metric])} r="3"/>
+									{/if}
+								</svg>
+							</span>
 						{/each}
-						<line class="guide zero" x1={x(0)} x2={x(0)} y1="11" y2="110" />
-						{#each group.members as member (member.country.whrName)}<path class="member-path" d={line(member.points)} />{/each}
-						<path class="average-path" d={line(group.centroid)} />
-						<circle class="start-point" cx={x(0)} cy={y(0)} r="3.3" />
-						{#if end}<circle class="end-point" cx={x(end.gdpChange)} cy={y(end.happinessChange)} r="3.8" />{/if}
-						{#each [xDomain[0], 0, xDomain[1]] as tick (tick)}<text class="tick" x={x(tick)} y="132" text-anchor={tick === xDomain[0] ? 'start' : tick === xDomain[1] ? 'end' : 'middle'}>{scaleLabel(tick)}%</text>{/each}
-					</svg>
-					<span class="choice-action">{selected.id === group.id ? 'Exploring this pattern' : 'Explore this pattern'}</span>
-				</button>
-			{/each}
-		</div>
-
-		<div class="group-detail" aria-label={selected.label}>
-			<p class="period">Change between survey windows · {period}</p>
-			<div class="figures" aria-live="polite" aria-atomic="true">
-				<div><strong>{selected.members.length}</strong><span>countries in this group</span></div>
-				<div><strong>{signed(selected.medianGdp, 0)}<small>%</small></strong><span>median GDP change</span></div>
-				<div><strong>{signed(selected.medianHappiness, 2)}<small> points</small></strong><span>median happiness change</span></div>
+					</button>
+				{/each}
+				<p class="group-story">{groupStory}</p>
 			</div>
-			<p class="variation">The middle half of countries changed by <b>{signed(selected.happinessIqr[0], 2)} to {signed(selected.happinessIqr[1], 2)}</b> happiness points.</p>
+			<div class="group-detail" bind:clientWidth={panelWidth}>
+				<div class="detail-header"><b>Happiness change (pts)</b>
+					<select aria-label="Inspect a country in this pattern" value={member.country.whrName} onchange={e=>{clear();inspectName=e.currentTarget.value}}>
+						{#each selected.members as t}<option value={t.country.whrName}>{t.country.name}</option>{/each}
+					</select>
+				</div>
+				<svg class="distribution" width={panelWidth} height="128" role="img" aria-label={`Final happiness changes of ${selected.members.length} countries in ${selected.label}`}
+					onpointermove={e=>inspectDot(e)} onpointerup={e=>inspectDot(e,true)} onpointerleave={clear}>
+					<line class="zero" x1={endX(0)} x2={endX(0)} y1="22" y2="107"/>
+					<line class="hair" x1={endX(selected.medianHappiness)} x2={endX(selected.medianHappiness)} y1="22" y2="107"/>
+					<text class="stat" x={Math.max(64,Math.min(panelWidth-64,endX(selected.medianHappiness)))} y="14" text-anchor="middle">Median {signed(selected.medianHappiness)}</text>
+					{#each selected.members as t,i}
+						<circle class:focus={t.country.whrName===member.country.whrName} cx={endPositions[i]} cy={64+packed.offsets[i]} r={packed.radius}/>
+					{/each}
+					{#each endX.ticks(5) as v}<text x={endX(v)} y="123" text-anchor="middle">{v>0?'+':''}{v}</text>{/each}
+				</svg>
+				<p class="hint">One dot per country. Hover to preview or click to keep its history.</p>
+				<div class="legend"><b>{member.country.name}</b><span>Group median</span><span>Middle 50%</span></div>
+				<svg class="history" width={panelWidth} height="168" role="img" aria-label={`${member.country.name} versus the group median. Happiness change since ${windowLabel(firstYear)}.`}
+					onpointermove={e=>inspectLine(e,selected)} onpointerleave={clear}>
+					{#each detailY.ticks(4) as v}
+						<line class="grid" x1="38" x2={panelWidth-22} y1={detailY(v)} y2={detailY(v)}/>
+						<text x="32" y={detailY(v)+4} text-anchor="end">{v>0?'+':''}{v}</text>
+					{/each}
+					{#each model.years.filter((_,i)=>[0,6,model.years.length-1].includes(i)) as yr}
+						<text x={timeX(yr)} y="164" text-anchor="middle">{yr}</text>
+					{/each}
+					<path class="band" d={band}/>
+					<path class="median dashed" d={middle}/>
+					<path class="median" d={trace}/>
+					{#if hoverIndex !== null}
+						{@const p=member.points[hoverIndex]!}
+						<line class="hair" x1={timeX(p.year)} x2={timeX(p.year)} y1="12" y2="146" />
+						<circle cx={timeX(p.year)} cy={detailY(p.happinessChange)} r="5"/>
+					{/if}
+				</svg>
+			</div>
+		</div>
+		{@const end = member.points.at(-1)!}
+		<p class="takeaway" aria-live="polite"><b>{member.country.name}</b> changed by <b>{signed(end.happinessChange)} happiness points</b> compared with a group median of {signed(selected.medianHappiness)}. {#if happier !== selected.members.length}{happier} of {selected.members.length} countries in this group became happier.{/if}</p>
+		<p class="variation">The middle half changed by <b>{signed(selected.happinessIqr[0])} to {signed(selected.happinessIqr[1])}</b> points. The years mark the ends of survey windows. No window ends in 2013.</p>
+		{#if tip}
+			<div role="tooltip" class="pattern-tip" style:left={tip.x+'px'} style:top={tip.y+'px'}><b>{tip.title}</b>{tip.detail}</div>
+		{/if}
 			{#if representatives.length}
 				<div class="representatives">
 					<div><h3>Meet a representative country</h3><p>{representatives.length === 1 ? 'This is the other member closest' : 'These are the two other members closest'} to this group’s average path.</p></div>
 					<div class="compare-actions">{#each representatives as entry (entry.country.whrName)}<button onclick={() => oncompare(entry.country.whrName)} aria-label={`Compare ${country.name} with ${entry.country.name}`}>{entry.country.name}</button>{/each}</div>
 				</div>
 			{:else}<p class="only-member">There are no other countries in this group to compare.</p>{/if}
-		</div>
 	{:else}
 		<p class="empty">There are not enough complete trajectories to show a pattern yet.</p>
 	{/if}
@@ -147,49 +256,57 @@
 		<p>We group the whole journey, using GDP and happiness at every available survey window, rather than only its endpoints. Each country starts at zero relative to {firstYear ?? 'its first window'}: log GDP ratios and changes in life-evaluation points are scaled by their respective pooled standard deviations. This keeps the units of GDP from dominating the comparison.</p>
 		<p>The exploratory k-means model uses four groups and 32 fixed-seed starts, retaining the lowest squared error. Every observed window has equal weight. Group membership stays fixed while you explore. Four groups are a readable summary, not a demonstrated optimal number or a causal explanation.</p>
 		<p>{model.groupedCount} countries have both measures in all {model.years.length} windows; {model.excludedCount} incomplete series are unclassified. No missing values are filled in or extrapolated. This complete-case selection can leave some experiences underrepresented. Years mark the end of overlapping three-year happiness survey windows, so adjacent observations are not independent.</p>
-		<p>All four small multiples share scales. Thin paths show each member; the bold path uses geometric-mean GDP growth and mean happiness change. Numbers below the charts are median endpoint changes. The middle-half range is an interquartile range of happiness changes, not a confidence interval. A group’s name summarizes its typical change; individual members can move differently.</p>
+		<p>The two columns show median changes at each window. Dashed lines in the small charts mark zero change. Each column uses the same scale for all four groups. The dots show final happiness change, with vertical spacing used only to separate dots. The band covers the middle half of each group at each date. It describes variation among countries, not uncertainty in the median.</p>
 		<p>Representative buttons select the two other members nearest this group’s centroid across the same scaled GDP and happiness features used for clustering. They are real countries, not invented averages. {selected && home?.id !== selected.id ? `The pattern you are exploring does not include ${country.name}; the Explorer link retains your country as the focus and highlights the chosen group.` : 'The Explorer link retains your country and the chosen pattern for further comparison.'}</p>
 	</details>
 </section>
 
 <style>
-	.pattern-story { container-type: inline-size; color: #15384c; font-family: Arial, Helvetica, sans-serif; }
-	.story-heading { max-width: 900px; }
-	h2 { margin: 0; font-size: 22px; font-weight: 500; line-height: 1.5; }
-	.story-heading > p { margin: 12px 0 0; color: #607887; font-size: 16px; line-height: 1.6; }
-	.reading-key { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 22px; margin: 28px 0 15px; color: #6a7f8c; font-size: 14px; line-height: 1.5; }
-	.reading-key b { color: #456476; font-weight: 500; }
-	.line-key { display: inline-flex; align-items: center; gap: 8px; }
-	.line-key i { display: inline-block; width: 22px; height: 0; border-top: 1px solid #93b6bc; }
-	.line-key i.mean-key { border-top: 3px solid #166f75; margin-left: 12px; }
-	.patterns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-	button, a, summary { -webkit-tap-highlight-color: transparent; }
-	button { font: inherit; cursor: pointer; }
-	button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid #3b8f9b; outline-offset: 4px; }
-	.pattern-choice { display: flex; flex-direction: column; align-items: stretch; text-align: left; color: inherit; padding: 16px 13px 14px; min-width: 0; border: 1px solid #dfe9ee; border-radius: 14px; background: #f8fbfd; transition: border-color 160ms, background 160ms; }
-	.pattern-choice:hover { background: #eff7f9; border-color: #9fbfc8; }
-	.pattern-choice.chosen { border-color: #178b87; box-shadow: inset 0 0 0 1px #178b87; background: #f0f9f7; }
-	.choice-title { min-height: 44px; font-size: 16px; font-weight: 650; line-height: 1.4; }
-	.membership { min-height: 22px; margin-top: 4px; font-size: 14px; line-height: 1.5; color: #197e78; }
-	svg { display: block; width: 100%; height: auto; margin: 13px 0 15px; overflow: visible; }
-	.guide { stroke: #e0eaf0; stroke-width: 1; }
-	.guide.zero { stroke: #c7d9df; stroke-dasharray: 3 3; }
-	.tick { fill: #768b99; font-size: 16px; }
-	.member-path { fill: none; stroke: #568d9d; stroke-width: 1; opacity: .2; }
-	.average-path { fill: none; stroke: #156f76; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-	.start-point { fill: white; stroke: #156f76; stroke-width: 1.6; }
-	.end-point { fill: #156f76; stroke: white; stroke-width: 1; }
-	.choice-action { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding-top: 10px; margin-top: auto; border-top: 1px solid #dfe9ee; font-size: 14px; color: #718694; line-height: 1.4; }
-	.chosen .choice-action { color: #14746f; font-weight: 600; }
-	.group-detail { margin-top: 27px; padding: 0 2px; }
-	.period { color: #6d8291; margin: 0 0 16px; font-size: 14px; line-height: 1.5; }
-	.figures { display: grid; grid-template-columns: .8fr 1fr 1.2fr; gap: 18px; }
-	.figures > div { display: flex; flex-direction: column; gap: 5px; }
-	.figures strong { color: #1b4b61; font-size: clamp(28px, 3vw, 37px); line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
-	.figures strong small { font-size: 23px; margin-left: 2px; font-weight: 400; }
-	.figures span { color: #69808f; font-size: 14px; line-height: 1.5; }
-	.variation { margin: 20px 0 0; color: #526e7e; font-size: 16px; line-height: 1.6; }
-	.variation b { color: #285b6c; font-weight: 600; white-space: nowrap; }
+	.pattern-story {container-type:inline-size;color:#163849;font:15px/1.45 Arial,sans-serif}
+	.story-heading {text-align:center;margin-bottom:18px}
+	h2 {font:500 clamp(17px,1.55vw,21px)/1.4 Arial;margin:0}
+	.story-heading p,.variation {color:#506c7a;margin:6px 0 0;font-size:14px}
+	.linked-patterns {display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:40px;padding:20px 24px;background:white;border-radius:18px 18px 0 0}
+	.patterns,.group-detail {min-width:0}
+	.period {font-size:15px;margin:4px 0 16px;font-weight:600}
+	.period span {float:right;font-size:13px;color:#55727e;font-weight:400}
+	.group-story {font-size:14px;line-height:1.4;color:#21545b;margin:10px 6px 0}
+	.headers,.pattern-choice {display:grid;grid-template-columns:minmax(0,1.42fr) repeat(2,minmax(0,1fr));gap:14px;padding:6px 12px;text-align:left}
+	.headers {font-size:13px;color:#55727e}
+	button,select {font:inherit;cursor:pointer}
+	.pattern-choice {border:none;border-top:1px solid #e2ebee;background:white;color:inherit;width:100%;align-items:center;min-height:76px}
+	.pattern-choice:hover {background:#f1f7f8}
+	.pattern-choice.chosen {background:#e7f6f3;box-shadow:inset 3px 0 #09857e;border-radius:8px}
+	.choice-title {font-size:14px;font-weight:600;line-height:1.35}
+	.choice-title small {display:block;font-size:12px;color:#55727e;margin-top:3px;font-weight:400}
+	.metric {font-size:14px;color:#07736f;font-weight:600;min-width:0}
+	.metric svg {height:36px;margin-top:3px;width:100%}
+	.hint {color:#56717e;font-size:13px;margin:7px 0 0}
+	.group-detail {display:flex;flex-direction:column;justify-content:space-between;position:relative}
+	.group-detail::before {content:'';position:absolute;left:-20px;inset-block:0;border-left:1px solid #dfe9ec}
+	.detail-header,.legend {display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap}
+	.detail-header {justify-content:space-between}
+	select {font-size:14px;max-width:100%;color:inherit;border:1px solid #c6dcdf;border-radius:8px;background:white;padding:6px 10px}
+	.legend {color:#57717d;font-size:13px;margin-top:14px;border-top:1px solid #e5eded;padding-top:12px}
+	.legend b,.stat {color:#066e68;fill:#066e68;font-weight:600}
+	.legend span::before {content:'';display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:2px dashed #657887}
+	.legend span:last-child::before {border:0;height:10px;background:#dfe9eb}
+	svg {display:block;max-width:100%;cursor:crosshair;font:12px Arial;fill:#526c7a;font-variant-numeric:tabular-nums}
+	.zero,.hair {stroke:#87a4b1;stroke-dasharray:3 3}
+	.hair {stroke:#336b76;stroke-dasharray:none}
+	.grid {stroke:#e6eeee}
+	.median {stroke:#078079;stroke-linecap:round;stroke-linejoin:round;stroke-width:2.3;fill:none;vector-effect:non-scaling-stroke}
+	.dashed {stroke:#637b87;stroke-width:1.6;stroke-dasharray:4 4}
+	.band {fill:#dfe9eb}
+	circle {fill:#097c75}
+	.distribution circle {fill:#6eb7b1}
+	.distribution .focus {fill:#a34425;stroke:#77361d;stroke-width:1.5}
+	.takeaway {margin:0;background:#d9eeeb;border-radius:0 0 18px 18px;padding:15px 24px;font-size:16px}
+	.takeaway b {color:#046662}
+	.variation {margin-top:13px}
+	.pattern-tip {position:fixed;z-index:48;pointer-events:none;color:white;background:#173e4d;width:min(238px,88vw);box-sizing:border-box;padding:10px 13px;font-size:13px;border-radius:10px;box-shadow:0 6px 18px #13344c1a}
+	.pattern-tip b {display:block;margin-bottom:4px}
+	:focus-visible {outline:3px solid #208171;outline-offset:3px}
 	.representatives { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 25px; margin-top: 24px; padding-top: 23px; border-top: 1px solid #e1eaf0; }
 	h3 { font-size: 18px; line-height: 1.4; margin: 0; font-weight: 600; }
 	.representatives p { margin: 6px 0 0; font-size: 16px; line-height: 1.5; color: #6a8191; }
@@ -202,7 +319,33 @@
 	.method summary { font-size: 14px; cursor: pointer; width: fit-content; line-height: 1.5; }
 	.method p { font-size: 16px; line-height: 1.65; max-width: 950px; margin: 16px 0 0; }
 	.empty, .only-member { font-size: 16px; line-height: 1.6; color: #657e8e; }
-	@container (max-width: 960px) { .patterns { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pattern-choice { padding: 18px 20px 15px; } svg { max-height: 195px; } }
-	@container (max-width: 540px) { .patterns { grid-template-columns: 1fr; } .pattern-choice { padding: 19px; } .choice-title { min-height: auto; } svg { max-height: 190px; } .reading-key { margin-top: 22px; } .figures { grid-template-columns: 1fr; gap: 20px; } .figures > div { flex-direction: row; gap: 14px; align-items: baseline; } .figures strong { min-width: 95px; } .compare-actions { width: 100%; } .compare-actions button { flex: 1; justify-content: space-between; } }
-	@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+	@container (max-width:900px) {
+		.linked-patterns{padding:16px;gap:24px}
+		.group-detail::before{left:-12px}
+		.headers,.pattern-choice{gap:8px;padding-inline:8px}
+		.choice-title,.metric{font-size:13px}
+		.detail-header{font-size:14px}
+	}
+	@container (min-width:570px) and (max-width:745px) {
+		.linked-patterns{grid-template-columns:1fr 1fr;padding:12px;gap:20px}
+		.group-detail::before{left:-10px}
+		.headers,.pattern-choice{padding:4px 5px;grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,1fr));gap:5px}
+		.choice-title,.metric,.headers,.choice-title small,.hint,.legend,.detail-header{font-size:12px}
+		.choice-title small span,.period span{display:none}
+		.period {font-size:13px;margin-bottom:6px}
+		.pattern-choice{min-height:74px}
+		.group-story {font-size:13px;margin-inline:3px}
+		.legend {gap:5px 8px;margin-top:5px;padding-top:8px}
+		.detail-header {gap:5px}
+		select {font-size:12px;padding:4px 6px;max-width:49%}
+		.takeaway {padding:10px 13px;font-size:14px}
+		.story-heading {margin-bottom:12px}
+	}
+	@container (max-width:569px) {
+		.linked-patterns{grid-template-columns:minmax(0,1fr)}
+		.headers,.pattern-choice{padding-inline:5px}
+		.group-detail::before{display:none}
+		.pattern-choice{min-height:84px}
+	}
 </style>

@@ -17,6 +17,13 @@ Open the website in a desktop browser. Search **India**, choose it, then click *
 - Country comparisons, exploratory trajectory clusters, factor glyphs, and Draw the Ending remain available.
 - Missing observations stay missing. Chart markers have fixed size; their positions encode values. Reduced-motion preferences skip the flights.
 
+### FP4 walkthrough
+
+1. Scroll down from the jar to follow Costa Rica without choosing a country. The default comparison is Argentina, its closest GDP-per-person match by proportional distance in the 2023–25 window.
+2. Open `/journey#comparison`. Move over a timeline to preview a survey window, then click to hold it. The scatterplot, both histories and the two gaps update together. Click a background dot to compare that country at the same date. The timeline slider and country menu are keyboard alternatives.
+3. Open `/journey#patterns`. Pick a row to see its members. Hover a dot or choose a country from the menu to compare its happiness change with the group median and middle 50%. The four groups include 127 complete histories. Forty countries lack at least one paired window and remain unclassified.
+4. In `/explorer?view=trajectories&basis=change`, add up to six countries. Hover a path or factor glyph to locate its counterpart. Turn on **All paths** for context.
+
 ### Try the country survey
 
 On the jar page, choose **Take the country survey** to see the gestures. **Start camera** requests camera access. Raise or lower an open palm to change the score, then hold a thumbs-up for 0.8 seconds to save. Open your hand again before the next answer. **Use slider instead** works without a camera.

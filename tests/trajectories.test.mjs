@@ -9,7 +9,7 @@ const source = await readFile(new URL('../src/lib/explorer/trajectories.ts', imp
 const compiled = ts.transpileModule(source, {
 	compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
 }).outputText;
-const { buildTrajectoryModel } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const { buildTrajectoryModel, packOutcomes } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 const realData = JSON.parse(await readFile(new URL('../static/data/explorer.json', import.meta.url), 'utf8'));
 const clone = (value) => structuredClone(value);
 const valid = (p) => p && Number.isFinite(p.gdp) && p.gdp > 0 && Number.isFinite(p.ladder);
@@ -188,4 +188,42 @@ test('edge cases: empty data, fewer than two windows and identical paths remain 
 	assert.equal(model.clusters.length, 1, 'do not manufacture four distinct patterns from identical paths');
 	assert.equal(model.clusters[0].members.length, 6);
 	assert.ok(model.clusters[0].centroid.every((p) => Object.values(p).every(Number.isFinite)));
+});
+
+test('linked small multiples and the middle-half band agree with all the countries at each date', () => {
+	const model = buildTrajectoryModel(realData);
+	for (const group of model.clusters) {
+		assert.deepEqual(group.windows.map(w => w.year), model.years);
+		for (const [i,w] of group.windows.entries()) {
+			const rows = group.members.map(t => t.points[i]);
+			const changes = rows.map(p => p.happinessChange);
+			close(w.growth, quantile(rows.map(p => p.gdpChange), .5), 'GDP median');
+			close(w.lower, quantile(changes, .25), 'lower quartile');
+			close(w.change, quantile(changes, .5), 'score median');
+			close(w.upper, quantile(changes, .75), 'upper quartile');
+		}
+	}
+});
+
+test('distribution dots preserve the x axis and stay disjoint at several widths, including ties', () => {
+	function check(xs) {
+		const before = [...xs];
+		const { radius, offsets } = packOutcomes(xs, 82);
+		assert.deepEqual(xs, before);
+		assert.equal(offsets.length, xs.length);
+		assert.ok(radius > 0);
+		for (let i = 0; i < xs.length; ++i) {
+			assert.ok(Math.abs(offsets[i]) + radius <= 41);
+			for (let j = 0; j < i; ++j) {
+				assert.ok(Math.hypot(xs[i]-xs[j], offsets[i]-offsets[j]) >= 2*radius);
+			}
+		}
+	}
+	for (const g of buildTrajectoryModel(realData).clusters) {
+		for (const width of [240,365,495]) {
+			check(g.members.map(t => 20+(t.points.at(-1).happinessChange+3)*(width-40)/6));
+		}
+	}
+	check(Array(42).fill(50));
+	check([]);
 });

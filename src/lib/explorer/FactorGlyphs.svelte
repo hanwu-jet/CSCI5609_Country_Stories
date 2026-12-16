@@ -46,9 +46,23 @@
 	const format = (v: number | null) => v == null ? 'No data' : v.toFixed(3);
 	const description = (c: Country) => `${c.name}. WHR model contributions, 2019–25 average. ` +
 		FACTORS.map((f, i) => `${f.label}: ${format(value(c, f.key))}${value(c, f.key) == null ? '' : ' points'}; scale zero to ${maxima[i].toFixed(3)}.`).join(' ');
+	// Keep all six values readable without moving or resizing the comparison grid.
+	let profile = $state<{country: Country; x: number; y: number} | null>(null);
+	function reveal(c: Country, event: Event) {
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const x = rect.left >= 252 ? rect.left - 248 : Math.min(rect.right + 12, innerWidth - 244);
+		profile = {country:c, x:Math.max(6,x), y:Math.max(8,Math.min(rect.top,innerHeight-250))};
+		if (!readOnly) explorer.hovered = c.whrName;
+	}
+	function dismiss() {
+		if (!readOnly && profile && explorer.hovered === profile.country.whrName) explorer.hovered = null;
+		profile = null;
+	}
 </script>
 
-<section class="factor-panel" aria-label="Compare happiness factor fingerprints">
+<svelte:window onscroll={dismiss} onblur={dismiss} onresize={dismiss} onkeydown={e=>{if(e.key==='Escape') dismiss()}}/>
+
+<section class="factor-panel" class:many={countries.length > 3} aria-label="Compare happiness factor fingerprints">
 	<div class="head">
 		<div>
 			<h3>Factor fingerprints</h3>
@@ -68,7 +82,7 @@
 	{:else}
 		<div class="glyph-grid">
 			{#each countries as c (c.whrName)}
-				<div class="glyph-card" class:selected={explorer.selected === c.whrName} class:outside={!active(c)}>
+				<div class="glyph-card" class:linked={explorer.hovered===c.whrName} class:selected={explorer.selected === c.whrName} class:outside={!active(c)}>
 					<svelte:element this={readOnly ? 'div' : 'button'}
 						class="country"
 						role={readOnly ? 'group' : 'button'}
@@ -77,14 +91,10 @@
 						aria-label={readOnly ? undefined : `Focus ${c.name}${active(c) ? '' : ' (outside current filters)'}`}
 						aria-pressed={readOnly ? undefined : explorer.selected === c.whrName}
 						onclick={() => {if(!readOnly) explorer.selected = c.whrName;}}
-						onmouseenter={() => {if(!readOnly) explorer.hovered = c.whrName;}}
-						onmouseleave={() => {if(!readOnly) explorer.hovered = null;}}
-						onfocus={() => {if(!readOnly) explorer.hovered = c.whrName;}}
-						onblur={() => {if(!readOnly) explorer.hovered = null;}}
+						onmouseenter={(e:Event)=>reveal(c,e)} onmouseleave={dismiss}
+						onfocus={(e:Event)=>reveal(c,e)} onblur={dismiss}
 					>
-						<span class="country-name">{c.name}</span>
 						<svg viewBox="0 0 94 86" role="img" aria-label={description(c)}>
-							<title>{description(c)}</title>
 							<polygon points={ring(R)} class="outer-ring" />
 							<polygon points={ring(R / 2)} class="inner-ring" />
 							{#each FACTORS as f, i (f.key)}
@@ -103,9 +113,10 @@
 							{/each}
 							<circle cx={CX} cy={CY} r="2.2" fill="white" />
 						</svg>
+						<span class="country-name">{c.name}</span>
 						{#if !active(c)}<span class="country-caption">Outside filters</span>{/if}
 					</svelte:element>
-					{#if !readOnly}<button class="remove" aria-label={`Remove ${c.name} from comparison`} title={`Remove ${c.name}`} onclick={() => explorer.toggleCompare(c.whrName)}>×</button>{/if}
+					{#if !readOnly}<button class="remove" aria-label={`Remove ${c.name} from comparison`} title={`Remove ${c.name}`} onclick={() => { dismiss(); explorer.toggleCompare(c.whrName); }}>×</button>{/if}
 				</div>
 			{/each}
 		</div>
@@ -140,6 +151,15 @@
 			</table>
 		</div>
 	</details>
+	{#if profile && countries.includes(profile.country)}
+		<div class="profile-tip" role="tooltip" style:left={profile.x+'px'} style:top={profile.y+'px'}>
+			<strong>{profile.country.name}</strong>
+			<small>Contribution points · 2019–25</small>
+			{#each FACTORS as f}
+				<div><span style:border-color={f.color}>{f.label}</span><b>{format(value(profile.country,f.key))}</b></div>
+			{/each}
+		</div>
+	{/if}
 </section>
 
 <style>
@@ -160,14 +180,13 @@
 	.glyph-card.selected { border-color: #2A78D6; background: #F1F7FF; box-shadow: inset 0 0 0 1px #2A78D61C; }
 	.glyph-card:hover { border-color: #9EB5C9; }
 	.country { display: block; width: 100%; padding: 11px 5px 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: center; }
-	.country-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 15px 4px 3px; font-size: 13px; line-height: 19px; font-weight: 700; }
 	svg { display: block; width: 100%; max-width: 130px; height: auto; margin: 0 auto; overflow: visible; }
 	svg text { font-size: 10px; font-weight: 700; }
 	.outer-ring { fill: #FFFFFF70; stroke: #DCE5ED; stroke-width: 0.7; }
 	.inner-ring { fill: none; stroke: #E2E8F0; stroke-width: 0.7; stroke-dasharray: 2 2; }
 	.country-caption { display: block; color: #9B6A31; font-size: 12px; line-height: 17px; }
 	.outside svg { opacity: 0.45; }
-	.remove { position: absolute; right: 4px; top: 7px; padding: 0; width: 22px; height: 26px; border: 0; border-radius: 5px; color: #94A3B8; background: transparent; font-size: 19px; line-height: 22px; }
+	.remove { position: absolute; right: 0; top: 0; padding: 0; width: 22px; height: 26px; border: 0; border-radius: 5px; color: #94A3B8; background: transparent; font-size: 19px; line-height: 22px; }
 	.remove:hover { color: #B14549; background: #FCEEEF; }
 	.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 8px; margin-top: 13px; }
 	.legend span { display: flex; align-items: center; gap: 6px; color: #475569; font-size: 13px; line-height: 1.4; }
@@ -189,5 +208,19 @@
 	small { display: block; color: #64748B; font-size: 12px; font-weight: 400; }
 
 	@media (max-width: 900px) { .glyph-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .country svg { max-height: 150px; } }
-.country-name {white-space:normal; overflow-wrap:anywhere; min-height:32px; margin:0 10px 0 2px; font-size:13px; line-height:16px;}
+	.country-name {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:5px 0 0;font-weight:700;font-size:12px;line-height:16px}
+	.country:not(.read-only) svg {max-width:90px}
+	.profile-tip {position:fixed;pointer-events:none;z-index:101;width:234px;box-sizing:border-box;padding:12px 15px;border:1px solid #ccdedf;border-radius:12px;background:white;color:#15364a;font:13px/1.4 Arial;box-shadow:0 10px 26px #18354b22}
+	.profile-tip strong {font-size:15px}
+	.profile-tip small {margin:2px 0 10px}
+	.profile-tip div {display:flex;justify-content:space-between;margin:4px 0;font-variant-numeric:tabular-nums}
+	.profile-tip div span {padding-left:8px;border-left:3px solid}
+	@media(min-width:901px) and (max-height:850px) {
+		.many .country {padding:8px 4px 5px}
+		.many .country svg {max-height:74px}
+		.many .legend {gap:4px 8px;margin-top:9px}
+		.many .note {margin-top:6px}
+		.many details {margin-top:6px;padding-top:6px}
+	}
+	.glyph-card.linked {background:#e6f5f0;border-color:#09857e}
 </style>

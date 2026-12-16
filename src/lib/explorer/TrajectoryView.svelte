@@ -8,17 +8,20 @@
 	let { data, active, onhover, compact = false, height }: {
 		data: ExplorerData;
 		active: (country: Country) => boolean;
-		onhover: (country: Country | null, event?: MouseEvent) => void;
+		onhover: (country: Country | null, event?: MouseEvent, year?: number) => void;
 		compact?: boolean;
 		height?: number;
 	} = $props();
 	let width = $state(800);
+	let showBackground = $state(false);
+	let inspected = $state<{ name:string; point:TrajectoryPoint } | null>(null);
 	let relative = $derived(explorer.relativeTrajectories);
 	let model = $derived(buildTrajectoryModel(data));
 	let comparison = $derived(model.trajectories.filter((t) => explorer.compared.includes(t.country.whrName))
 		.sort((a, b) => explorer.compared.indexOf(a.country.whrName) - explorer.compared.indexOf(b.country.whrName)));
-	let chartHeight = $derived(width < 520 ? 290 : Math.max(height ?? (compact ? 200 : 330), comparison.length * 26 + 63));
-	let m = $derived({ t: 20, r: width < 520 ? 100 : 134, b: 43, l: 46 });
+	const labelSpace = 27;
+	let chartHeight = $derived(width < 520 ? 290 : Math.max(height ?? (compact ? 200 : 330), comparison.length * labelSpace + 63));
+	let m = $derived({ t: 20, r: width < 520 ? 110 : 149, b: 43, l: 46 });
 	let iw = $derived(Math.max(100, width - m.l - m.r));
 	let ih = $derived(chartHeight - m.t - m.b);
 	let relativePoints = $derived(model.trajectories.filter((t) => t.hasBaseline).flatMap((t) => t.points.filter((p): p is TrajectoryPoint => p !== null)));
@@ -33,29 +36,50 @@
 	let x = $derived(relative ? d3.scaleLinear().domain(relativeX).range([0, iw]) : d3.scaleLog().domain([700, 170000]).range([0, iw]));
 	let y = $derived(d3.scaleLinear().domain(relative ? relativeY : [1.2, 8.2]).range([ih, 0]));
 	let xTicks = $derived(relative ? x.ticks(width < 600 ? 4 : 5) : width < 600 ? [1000, 10000, 100000] : [1000, 3000, 10000, 30000, 100000]);
-	let allVisible = $derived(model.trajectories.filter((t) => !relative || t.hasBaseline));
+
 	let emptyPins = $derived(comparison.filter((t) => !t.points.some((p) => p !== null)));
 	let missingPins = $derived(comparison.filter((t) => relative && !t.hasBaseline && t.points.some((p) => p !== null)));
 	let visiblePins = $derived(comparison.filter((t) => !relative || t.hasBaseline));
+	let showAll = $derived(showBackground || !visiblePins.some(t=>t.points.some(Boolean)));
+	let allVisible = $derived(model.trajectories.filter(t => (!relative || t.hasBaseline) &&
+		(showAll || visiblePins.includes(t) || t.country.whrName===explorer.selected ||
+		((explorer.cluster || explorer.region || Object.keys(explorer.brushes).length) && active(t.country))))
+		.sort((a,b) => Number(visiblePins.includes(a)) - Number(visiblePins.includes(b))));
 	const color = (t: Trajectory) => COMPARE_COLORS[explorer.compared.indexOf(t.country.whrName)] ?? '#087F8C';
 	const px = (p: TrajectoryPoint) => x(relative ? p.gdpChange : p.gdp);
 	const py = (p: TrajectoryPoint) => y(relative ? p.happinessChange : p.happiness);
+	// A gap in the survey calendar must break the trajectory too.
+	function withGaps(points: (TrajectoryPoint | null)[]) {
+		return points.flatMap((p,i) => p && i && points[i-1] && p.year > points[i-1]!.year+1 ? [null,p] : [p]);
+	}
 	const path = (points: (TrajectoryPoint | null)[]) => d3.line<TrajectoryPoint | null>()
 		.defined((p) => p !== null && (!relative || Number.isFinite(p.gdpChange)))
-		.x((p) => px(p!)).y((p) => py(p!))(points);
+		.x((p) => px(p!)).y((p) => py(p!))(withGaps(points));
 	const last = (t: Trajectory) => t.points.findLast((p) => p !== null);
 	const first = (t: Trajectory) => t.points.find((p) => p !== null);
 	let labels = $derived.by(() => {
 		const entries = visiblePins.map((t) => ({ t, p: last(t), labelY: last(t) ? py(last(t)!) : 0 })).filter((d) => d.p);
 		entries.sort((a, b) => a.labelY - b.labelY);
-		for (let i = 0; i < entries.length; i++) entries[i].labelY = Math.max(9, entries[i].labelY, i ? entries[i - 1].labelY + 26 : 0);
-		for (let i = entries.length - 1; i >= 0; i--) entries[i].labelY = Math.min(ih - 7, entries[i].labelY, i < entries.length - 1 ? entries[i + 1].labelY - 26 : ih);
+		for (let i = 0; i < entries.length; i++) entries[i].labelY = Math.max(9, entries[i].labelY, i ? entries[i - 1].labelY + labelSpace : 0);
+		for (let i = entries.length - 1; i >= 0; i--) entries[i].labelY = Math.min(ih - 13, entries[i].labelY, i < entries.length - 1 ? entries[i + 1].labelY - labelSpace : ih);
 		return entries;
 	});
-	let smallX = $derived(d3.scaleLinear().domain(relativeX).range([5, 95]));
-	let smallY = $derived(d3.scaleLinear().domain(relativeY).range([51, 3]));
+	let centers = $derived(model.clusters.flatMap(c => c.centroid));
+	let smallX = $derived(d3.scaleLinear().domain(d3.extent(centers, p=>p.gdpChange) as [number,number]).range([5, 95]));
+	let smallY = $derived(d3.scaleLinear().domain(d3.extent(centers, p=>p.happinessChange) as [number,number]).range([51, 3]));
 	const miniPath = (points: (TrajectoryPoint | null)[]) => d3.line<TrajectoryPoint | null>()
-		.defined((p) => p !== null).x((p) => smallX(p!.gdpChange)).y((p) => smallY(p!.happinessChange))(points);
+		.defined((p) => p !== null).x((p) => smallX(p!.gdpChange)).y((p) => smallY(p!.happinessChange))(withGaps(points));
+	function inspect(event: MouseEvent, t: Trajectory) {
+		const [mx,my] = d3.pointer(event, event.currentTarget);
+		const point = d3.least(t.points.filter((p):p is TrajectoryPoint=>p!==null),
+			p=>Math.hypot(mx-px(p),my-py(p)));
+		inspected = point ? { name:t.country.whrName, point } : null;
+		onhover(t.country,event,point?.year);
+	}
+	function clearInspect() {
+		inspected = null;
+		onhover(null);
+	}
 	function addCountry(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		if (select.value) explorer.toggleCompare(select.value);
@@ -73,6 +97,7 @@
 			<button class:chosen={!relative} aria-pressed={!relative} onclick={() => (explorer.relativeTrajectories = false)}>Actual values</button>
 			<button class:chosen={relative} aria-pressed={relative} onclick={() => (explorer.relativeTrajectories = true)}>Change since {model.years[0]}</button>
 		</div>
+		<label class="context-toggle"><input type="checkbox" checked={showAll} disabled={!visiblePins.some(t=>t.points.some(Boolean))} onchange={e=>showBackground=e.currentTarget.checked}/> All paths</label>
 		<select aria-label="Add a country to compare" onchange={addCountry} disabled={explorer.compared.length >= 6}>
 			<option value="">{explorer.compared.length >= 6 ? '6 countries pinned' : '+ Add country'}</option>
 			{#each model.trajectories.filter((t) => !explorer.compared.includes(t.country.whrName)) as t (t.country.whrName)}
@@ -82,8 +107,9 @@
 	</div>
 	<div class="pin-row" aria-label="Compared countries">
 		{#each comparison as t (t.country.whrName)}
-			<div class="pin" style={`--pin-color:${color(t)}`} class:filtered={!active(t.country)}>
-				<button class="pin-name" onclick={() => (explorer.selected = t.country.whrName)} aria-label={`Inspect ${t.country.name}`}><span></span>{t.country.name}</button>
+			<div class="pin" class:tracking={explorer.hovered===t.country.whrName} style={`--pin-color:${color(t)}`} class:filtered={!active(t.country)}>
+				<button class="pin-name" onmouseenter={()=>explorer.hovered=t.country.whrName} onmouseleave={clearInspect}
+					onfocus={()=>explorer.hovered=t.country.whrName} onblur={clearInspect} onclick={() => (explorer.selected = t.country.whrName)} aria-label={`Inspect ${t.country.name}`}><span></span>{t.country.name}</button>
 				<button class="remove" aria-label={`Remove ${t.country.name} from comparison`} onclick={() => explorer.toggleCompare(t.country.whrName)}>×</button>
 			</div>
 		{/each}
@@ -107,19 +133,19 @@
 			<text class="axis-label" transform={`translate(-33,${ih / 2}) rotate(-90)`} text-anchor="middle">{relative ? 'Change in happiness' : 'Life evaluation (0–10)'}</text>
 			<text class="chart-caption" x="0" y="-9">{model.years[0]} → {model.years.at(-1)} <tspan>· ○ first · ● latest · ring: {windowLabel(explorer.year)}</tspan></text>
 			{#each allVisible as t (t.country.whrName)}
-				<path class="context-path" class:off={!active(t.country)} class:hovered={explorer.hovered === t.country.whrName} class:focused={explorer.selected === t.country.whrName}
+				<path class="context-path" class:pinned={visiblePins.includes(t)} class:off={!active(t.country)} class:hovered={explorer.hovered === t.country.whrName} class:focused={explorer.selected === t.country.whrName}
 					d={path(t.points)} fill="none" stroke={explorer.cluster ? model.clusters.find((c) => c.id === model.membership.get(t.country.whrName))?.color ?? '#BCC9CF' : '#B8C9CC'}
 					role="button" tabindex="-1" aria-label={`Compare ${t.country.name}`}
-					onmouseenter={(event) => onhover(t.country, event)} onmousemove={(event) => onhover(t.country, event)} onmouseleave={() => onhover(null)}
+					onmouseenter={(event) => inspect(event,t)} onmousemove={(event) => inspect(event,t)} onmouseleave={clearInspect}
 					onclick={() => choose(t.country)} onkeydown={(event) => event.key === 'Enter' && choose(t.country)}>
-					<title>{t.country.name} · click to compare</title>
+
 				</path>
 			{/each}
 			{#each visiblePins as t (t.country.whrName)}
 				{@const start = first(t)}
 				{@const end = last(t)}
 				{@const now = t.points.find((p) => p?.year === explorer.year)}
-				<g class="highlight" class:filtered={!active(t.country)}>
+				<g class="highlight" class:tracking={explorer.hovered===t.country.whrName} class:filtered={!active(t.country)}>
 					<path class="pinned-path" d={path(t.points)} stroke={color(t)} fill="none" />
 					{#each t.points.filter((p): p is TrajectoryPoint => p !== null) as p (p.year)}
 						<circle cx={px(p)} cy={py(p)} r="1.6" fill={color(t)} />
@@ -129,11 +155,14 @@
 					{#if now}<circle class="now-ring" cx={px(now)} cy={py(now)} r="6.1" fill="white" stroke={color(t)} /><circle cx={px(now)} cy={py(now)} r="3" fill={color(t)} />{/if}
 				</g>
 			{/each}
+			{#if inspected && explorer.hovered===inspected.name}
+				<circle class="hover-ring" cx={px(inspected.point)} cy={py(inspected.point)} r="7"/>
+			{/if}
 			{#each labels as { t, p, labelY } (t.country.whrName)}
-				<g class:filtered={!active(t.country)}>
+				<g class:tracking={explorer.hovered===t.country.whrName} class:filtered={!active(t.country)}>
 					<path class="label-leader" d={`M${px(p!)},${py(p!)} L${iw + 5},${labelY} H${iw + 10}`} stroke={color(t)} />
-					<text class="direct-label" x={iw + 13} y={labelY - 2} fill={color(t)}><title>{t.country.name}</title>{t.country.name.length > (width < 520 ? 12 : 18) ? t.country.name.slice(0, width < 520 ? 11 : 17) + "…" : t.country.name}</text>
-					<text class="end-value" x={iw + 13} y={labelY + 11}>{relative ? `${signed(p!.happinessChange, 2)} happiness` : `${p!.happiness.toFixed(2)} · ${money(p!.gdp)}`}{p!.year !== model.years.at(-1) ? ` · ${p!.year}` : ''}</text>
+					<text class="direct-label" x={iw + 13} y={labelY - 2} fill={color(t)}><title>{t.country.name}</title>{t.country.name.length > (width < 520 ? 11 : 17) ? t.country.name.slice(0, width < 520 ? 10 : 16) + "…" : t.country.name}</text>
+					<text class="end-value" x={iw + 13} y={labelY + 11}>{relative ? `${signed(p!.happinessChange, 2)} pts` : `${p!.happiness.toFixed(2)} · ${money(p!.gdp)}`}{p!.year !== model.years.at(-1) ? ` · ${p!.year}` : ''}</text>
 				</g>
 			{/each}
 		</g>
@@ -145,21 +174,21 @@
 	</div>
 	<div class="pattern-grid">
 		{#each model.clusters as cluster (cluster.id)}
-			<button class="pattern" class:chosen={explorer.cluster === cluster.id} class:muted={explorer.cluster !== null && explorer.cluster !== cluster.id}
+			<button class="pattern" title={`${cluster.label} · ${cluster.members.filter(t => t.points.at(-1)!.happinessChange>0).length} of ${cluster.members.length} countries became happier. Click to filter.`} class:chosen={explorer.cluster === cluster.id} class:muted={explorer.cluster !== null && explorer.cluster !== cluster.id}
 				style={`--cluster-color:${cluster.color}`} aria-pressed={explorer.cluster === cluster.id}
 				onclick={() => (explorer.cluster = explorer.cluster === cluster.id ? null : cluster.id)}
 				aria-label={`${cluster.label}, ${cluster.members.length} countries. Median GDP change ${signed(cluster.medianGdp, 0)} percent, median happiness change ${signed(cluster.medianHappiness, 2)} points. Filter linked views.`}>
 				<div class="pattern-title"><span>{cluster.label}</span><b>{cluster.members.length}</b></div>
 				<div class="pattern-visual">
-					<svg viewBox="0 0 100 56" role="img" aria-label="All member paths with their average path on common change scales">
+					<svg viewBox="0 0 100 56" role="img" aria-label="Group average path on common change scales">
 						<line class="mini-zero" x1={smallX(0)} x2={smallX(0)} y1="3" y2="51" />
 						<line class="mini-zero" x1="5" x2="95" y1={smallY(0)} y2={smallY(0)} />
-						{#each cluster.members as member (member.country.whrName)}<path class="mini-member" d={miniPath(member.points)} stroke={cluster.color} />{/each}
+
 						<path class="mini-mean" d={miniPath(cluster.centroid)} stroke={cluster.color} />
 						<circle cx={smallX(0)} cy={smallY(0)} r="2" fill="white" stroke={cluster.color} />
 						<circle cx={smallX(cluster.centroid.at(-1)!.gdpChange)} cy={smallY(cluster.centroid.at(-1)!.happinessChange)} r="2.5" fill={cluster.color} />
 					</svg>
-					<div class="pattern-metrics"><span>{signed(cluster.medianGdp, 0)}% <small>GDP</small></span><span>{signed(cluster.medianHappiness, 2)} <small>happy</small></span></div>
+					<div class="pattern-metrics"><span>{signed(cluster.medianGdp, 0)}% <small>GDP</small></span><span>{signed(cluster.medianHappiness, 2)} <small>pts</small></span></div>
 				</div>
 				<div class="spread">Middle 50%: {signed(cluster.happinessIqr[0], 2)} to {signed(cluster.happinessIqr[1], 2)}</div>
 			</button>
@@ -186,6 +215,7 @@
 	select:disabled { opacity: 0.55; }
 	.pin-row { display: flex; align-items: center; flex-wrap: wrap; min-height: 26px; gap: 5px; padding: 3px 0 1px; }
 	.pin { display: flex; align-items: center; border: 1px solid color-mix(in srgb, var(--pin-color) 25%, white); border-radius: 5px; background: color-mix(in srgb, var(--pin-color) 5%, white); }
+	.pin.tracking {box-shadow:0 0 0 1px var(--pin-color)}
 	.pin-name { display: flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 4px 2px 4px 7px; color: var(--pin-color); font-size: 12px; font-weight: 600; }
 	.pin-name span { width: 6px; height: 6px; background: var(--pin-color); border-radius: 50%; }
 	.remove { color: #879a9d; border: 0; background: transparent; font-size: 15px; line-height: 1; padding: 3px 6px; }
@@ -199,23 +229,32 @@
 	.axis-label { fill: #5e777d; font-size: 12px; }
 	.chart-caption { fill: #48696f; font-size: 12px; font-weight: 600; }
 	.chart-caption tspan { fill: #8a9b9e; font-weight: 400; }
-	.context-path { stroke-width: 1; opacity: 0.35; cursor: pointer; pointer-events: stroke; }
+	.context-path { stroke-width: 1; opacity: 0.19; cursor: pointer; pointer-events: stroke; }
+	.context-toggle {display:inline-flex;align-items:center;gap:5px;font-size:13px;color:#365965;cursor:pointer}
+	.context-toggle input {accent-color:#087f78}
+	.hover-ring {fill:none;stroke:#123c48;stroke-width:2;pointer-events:none}
+	.compare-toolbar {flex-wrap:wrap}
 	.context-path.focused { opacity: 0.9; stroke: #244857; stroke-width: 2; }
 	.context-path.off { opacity: 0.065; }
 	.context-path.hovered { opacity: 1; stroke: #1f5d66; stroke-width: 2.2; }
+	.context-path.pinned {stroke-width:12;stroke:transparent}
 	.pinned-path { stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
-	.highlight { pointer-events: none; }
+	.highlight, .label-leader { pointer-events: none; }
+	.highlight.tracking .pinned-path { stroke-width: 3.8; }
+	.highlight.tracking {opacity:1}
 	.filtered { opacity: 0.3; }
 	.start-dot { fill: white; stroke-width: 1.6; }
 	.now-ring { stroke-width: 1.6; }
 	.label-leader { stroke-width: 0.7; fill: none; opacity: 0.65; }
 	.direct-label { font-size: 13px; font-weight: 700; paint-order: stroke; stroke: white; stroke-width: 3px; }
+	.tracking .label-leader {stroke-width:1.8;opacity:1}
+	.tracking .end-value {font-weight:700}
 	.end-value { fill: #607780; font-size: 12px; }
 	.patterns-heading { display: flex; align-items: baseline; gap: 9px; margin: 2px 0 6px; }
 	.patterns-heading strong { font-size: 13px; font-weight: 650; }
 	.patterns-heading span { margin-left: auto; font-size: 12px; color: #829396; }
 	.patterns-heading button { background: transparent; border: 0; padding: 0; color: #168f8b; font-size: 12px; }
-	.pattern-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+	.pattern-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,148px),1fr)); gap: 8px; }
 	.pattern { text-align: left; background: #fbfcfc; border: 1px solid #e4eceb; border-top: 2px solid color-mix(in srgb, var(--cluster-color) 50%, white); border-radius: 7px; padding: 7px; min-width: 0; transition: background 150ms, opacity 150ms, border-color 150ms; }
 	.pattern:hover, .pattern.chosen { border-color: var(--cluster-color); background: color-mix(in srgb, var(--cluster-color) 5%, white); }
 	.pattern.muted { opacity: 0.45; }
@@ -223,17 +262,23 @@
 	.pattern-title span { font-size: 13px; font-weight: 650; line-height: 1.25; color: #3c5961; }
 	.pattern-title b { font-size: 14px; font-weight: 650; color: var(--cluster-color); margin-left: auto; }
 	.pattern-visual { display: flex; align-items: center; gap: 3px; margin-top: 2px; }
-	.pattern-visual svg { width: 55%; height: 44px; overflow: visible; }
+	.pattern-visual svg { flex:1; min-width:0; width: 50%; height: 44px; overflow: visible; }
 	.mini-zero { stroke: #dfe7e8; stroke-width: 0.7; }
-	.mini-member { fill: none; opacity: 0.14; stroke-width: 0.6; }
+
 	.mini-mean { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
 	.pattern-metrics { display: flex; flex-direction: column; font-size: 12px; color: #3a565d; white-space: nowrap; gap: 5px; }
-	.pattern-metrics small { font-size: 10px; color: #8a999d; }
+	.pattern-metrics small { font-size: 11px; color: #526775; }
 	.spread { font-size: 12px; color: #607780; white-space: normal; border-top: 1px solid #e9eeef; padding-top: 5px; margin-top: 3px; }
 	.method { margin-top: 8px; font-size: 12px; color: #768e93; }
 	.method summary { cursor: pointer; }
 	.method summary span { float: right; color: #607780; font-size: 12px; }
 	.method p { font-size: 14px; line-height: 1.6; margin: 7px 0; max-width: 900px; }
+	@media (min-width:901px) and (max-height:790px) {
+		.compact .pattern-visual svg {height:35px}
+		.compact .pattern {padding:5px}
+		.compact .spread {padding-top:3px}
+		.compact .method {margin-top:5px}
+	}
 	@media (max-width: 700px) {
 		.pattern-grid { gap: 5px; }
 		.pattern { padding: 6px; }

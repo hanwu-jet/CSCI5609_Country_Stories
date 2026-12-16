@@ -195,3 +195,70 @@ test('PatternStory leaves incomplete countries unclassified while retaining acce
 	assert.match(html, /127 countries have both measures in all 14 windows; 40 incomplete series are unclassified/);
 	assert.doesNotMatch(html, /\b(?:NaN|Infinity)\b/);
 });
+
+test('the default story pairs Costa Rica and Argentina and recomputes the takeaway with the window', () => {
+	const origin = data.countries.find(c => c.whrName === 'Costa Rica');
+	const { peer, year, basis } = story.startingPair(origin, data.countries);
+	assert.equal(peer.whrName, 'Argentina');
+	assert.equal(year, 2025);
+	assert.equal(basis, 'income');
+	assert.match(story.pairInsight(origin, peer, year), /\$90\. Costa Rica scores 1\.01 points higher/);
+	assert.match(story.pairInsight(origin, peer, 2018), /Costa Rica has \$5,290 less GDP per person but scores/);
+	assert.match(story.pairInsight(origin, peer, 2013), /No survey observation/);
+});
+
+test('every initial comparison uses two different countries and the same survey window', () => {
+	for (const origin of data.countries) {
+		const { peer, year, basis } = story.startingPair(origin, data.countries);
+		assert.notEqual(origin.whrName, peer.whrName);
+		const a = atYear(origin, year), b = atYear(peer, year);
+		assert.ok(Number.isFinite(a.ladder) && Number.isFinite(b.ladder));
+		if (basis === 'income') {
+			assert.ok(a.gdp > 0 && b.gdp > 0);
+			const distance = Math.abs(Math.log(b.gdp / a.gdp));
+			for (const other of data.countries) {
+				const gdp = atYear(other, year)?.gdp;
+				if (other !== origin && gdp > 0) assert.ok(distance <= Math.abs(Math.log(gdp / a.gdp)));
+			}
+		}
+		if (origin.whrName === 'Angola') assert.equal(year, 2017);
+		if (origin.name === 'Taiwan') {
+			assert.equal(basis, 'region');
+			assert.equal(origin.region, peer.region);
+			assert.match(story.pairInsight(origin, peer, year), /GDP comparison is unavailable/);
+		}
+		assert.doesNotMatch(story.pairInsight(origin, peer, year), /NaN|undefined|Infinity/);
+	}
+});
+
+test('a story with no shared observation stays unpaired and scores of zero remain valid', () => {
+	const a = country('A', [point(2025, null, 0)]);
+	const b = country('B', [point(2022, 1200, 5)]);
+	const c = country('C', [point(2025, 1200, 0)]);
+	assert.equal(story.startingPair(a, [a,b]), null);
+	assert.equal(story.startingPair(a, [a,b,c]).peer, c);
+	assert.match(story.pairInsight(a,c,2025), /GDP comparison is unavailable\. The happiness scores are equal/);
+});
+
+test('PatternStory renders the four linked summaries, the selected group and its evidence before interaction', () => {
+	const html = renderPattern('Costa Rica').replaceAll(/<!--.*?-->/g, '');
+	const model = buildTrajectoryModel(data);
+	const home = model.clusters.find(g => g.id === model.membership.get('Costa Rica'));
+	assert.match(html,/Median GDP per person rose in 4 of 4 groups. Median happiness rose in 2/);
+	assert.ok(html.includes(home.label));
+	assert.ok(html.includes('Costa Rica versus the group median'));
+	assert.ok(html.includes('Final happiness changes of ' + home.members.length + ' countries'));
+	assert.match(html, /Middle 50%/);
+});
+
+test('each pattern explains its trajectory with a visible observation about that group', () => {
+	const groups = buildTrajectoryModel(data).clusters;
+	const notes = groups.map(group => {
+		const page = renderPattern(group.members[0].country.whrName).replaceAll(/<!--.*?-->/g, '');
+		return page.match(/<p class="group-story[^"]*">([^<]+)<\/p>/)?.[1];
+	});
+	assert.match(notes[0], /every later window/i);
+	assert.match(notes[1], /−0\.37 points in 2020–22/);
+	assert.match(notes[2], /26\.7% vs\. 54\.5%/);
+	assert.match(notes[3], /Every country ended with a higher happiness score/);
+});
