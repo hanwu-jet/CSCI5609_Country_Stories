@@ -331,7 +331,7 @@
 				<PatternStory {data} {country} bind:showPaths oncompare={name => {compare(name); go('comparison');}} />
 			</div>
 		</section>
-		<section class="outro"><p class="eyebrow">KEEP THE QUESTION OPEN</p><h2>There’s more<br/>inside the jar.</h2><p>Explore six countries together, inspect the factors, or try drawing a trajectory before seeing the answer.</p><div class="outro-actions"><a class="primary" href={explorerUrl}>Open the full Explorer</a><a class="secondary" href={`${resolve('/bonus')}?mode=draw`}>Try Draw the Ending</a><button class="text-button" onclick={() => go('jar')}>Pick another marble</button></div><p class="source-foot">World Happiness Report 2026 · World Bank WDI · <button class="text-button" onclick={openAbout}>Sources &amp; design notes</button></p></section>
+		<section class="outro"><p class="eyebrow">KEEP THE QUESTION OPEN</p><h2>There’s more<br/>inside the jar.</h2><p>Explore six countries together, inspect the factors, or try drawing a trajectory before seeing the answer.</p><div class="outro-actions"><a class="primary" href={explorerUrl}>Open the full Explorer</a><a class="secondary" href={`${resolve('/bonus')}?mode=draw`}>Try Draw the Ending</a><button class="text-button" onclick={() => go('jar')}>Pick another marble</button></div><p class="source-foot">World Happiness Report 2026 · World Bank WDI · <button class="text-button" onclick={openAbout}>Acknowledgements &amp; sources</button></p></section>
 	{/if}
 </main>
 
@@ -345,8 +345,33 @@
 {/if}
 
 <dialog bind:this={sourceDialog} onclose={() => showAbout = false} aria-labelledby="about-title">
-	<div class="dialog-top"><h2 id="about-title">Behind the marbles</h2><button aria-label="Close data notes" onclick={() => sourceDialog.close()}>×</button></div>
-	{#if showAbout}<p>Each marble represents one of the 167 countries in the project’s existing dataset. The opening uses the 2023–25 survey window (recorded as 2025).</p><p><b>Size in the jar:</b> GDP per capita in purchasing-power-adjusted dollars. Marble area uses a logarithmic scale so both lower- and higher-income countries remain selectable. Twice the area does not mean twice the GDP.</p><p><b>Color:</b> average life evaluation, from lower violet to higher yellow-green. Missing happiness is gray; a dashed outline marks unavailable GDP. The etched flag patterns identify countries; their original national colors are not used. Position and motion inside the jar carry no data meaning.</p><p>The latest window has paired GDP and happiness for 144 countries. Twenty countries have no observation in this window, and three more have happiness but no GDP. Earlier observations remain available in their histories.</p><p>Years label the end of overlapping three-year survey windows. Missing observations are not filled. Country averages do not describe every resident, and these visualizations show associations, not causal effects.</p><p>Interaction inspiration: <a href="https://pudding.cool/2025/04/wine-animals/" target="_blank" rel="noreferrer">The Pudding’s wine bottles</a> for choosing an object before analyzing it, and <a href="https://pudding.cool/2022/12/yard-sale/" target="_blank" rel="noreferrer">Yard-sale model</a> for unfolding a complex idea a step at a time. Artwork and implementation here are original.</p>{/if}
+	<div class="dialog-top"><h2 id="about-title">Acknowledgements &amp; sources</h2><button aria-label="Close acknowledgements and sources" onclick={() => sourceDialog.close()}>×</button></div>
+	{#if showAbout}
+		<h3>Team</h3>
+		<p>This project was created by Muhammad Shakil, Shuyu Gan, Han Wu, and William Walker.</p>
+		<p>We thank Professor Qianwen Wang and TA Marko Krstulovic for their guidance, and the CSCI5609 class for its thoughtful feedback.</p>
+
+		<h3>Data sources</h3>
+		<p><b>Life evaluation and six factor contributions:</b> <i>World Happiness Report 2026</i>, data for Figure 2.1 (3-year averages, survey windows 2009–2011 to 2023–2025), from the <a href="https://files.worldhappiness.report/WHR26_Data_Figure_2.1.xlsx" target="_blank" rel="noreferrer">World Happiness Report 2026 Figure 2.1 data</a>. Helliwell, J. F., Layard, R., Sachs, J. D., De Neve, J.-E., Aknin, L. B., &amp; Wang, S. (Eds.). (2026). <i>World Happiness Report 2026</i>. University of Oxford: Wellbeing Research Centre.</p>
+		<p>Life evaluations come from the Gallup World Poll using the Cantril ladder (0–10). We used the scores as published in the World Happiness Report, not Gallup’s raw survey data.</p>
+		<p><b>GDP per capita:</b> World Bank, World Development Indicators, GDP per capita, PPP (constant 2021 international $), indicator NY.GDP.PCAP.PP.KD, <a href="https://data.worldbank.org/indicator/NY.GDP.PCAP.PP.KD" target="_blank" rel="noreferrer">World Bank GDP per capita indicator</a> (accessed October 2026).</p>
+		<p><b>Population:</b> World Bank, World Development Indicators, indicator SP.POP.TOTL, <a href="https://data.worldbank.org/indicator/SP.POP.TOTL" target="_blank" rel="noreferrer">World Bank population indicator</a>.</p>
+		<p><b>Region and income group:</b> World Bank country classifications, from the <a href="https://api.worldbank.org/v2/country" target="_blank" rel="noreferrer">World Bank API</a>.</p>
+		<p><b>2015–2019 scores for the original map:</b> World Happiness Report dataset on Kaggle, provided by the Sustainable Development Solutions Network, <a href="https://www.kaggle.com/datasets/unsdsn/world-happiness" target="_blank" rel="noreferrer">World Happiness dataset</a>.</p>
+
+		<h3>Maps, flags, and hand tracking</h3>
+		<p><b>Map outlines:</b> original map from <a href="https://github.com/datasets/geo-countries" target="_blank" rel="noreferrer">datasets/geo-countries</a>, based on Natural Earth. Globe from <a href="https://github.com/nvkelso/natural-earth-vector" target="_blank" rel="noreferrer">Natural Earth 1:110m Admin 0 Countries</a>. Natural Earth data is in the public domain.</p>
+		<p><b>Flags:</b> <a href="https://github.com/lipis/flag-icons" target="_blank" rel="noreferrer">lipis/flag-icons</a>, MIT License.</p>
+		<p><b>Hand tracking:</b> <a href="https://github.com/google-ai-edge/mediapipe" target="_blank" rel="noreferrer">MediaPipe Hands</a>.</p>
+
+		<h3>Project notes</h3>
+		<p>Each marble represents one of the 167 countries in the project’s existing dataset. The opening uses the 2023–25 survey window (recorded as 2025).</p>
+		<p><b>Size in the jar:</b> GDP per capita in purchasing-power-adjusted dollars. Marble area uses a logarithmic scale so both lower- and higher-income countries remain selectable. Twice the area does not mean twice the GDP.</p>
+		<p><b>Color:</b> average life evaluation, from lower violet to higher yellow-green. Missing happiness is gray; a dashed outline marks unavailable GDP. The etched flag patterns identify countries; their original national colors are not used. Position and motion inside the jar carry no data meaning.</p>
+		<p>The latest window has paired GDP and happiness for 144 countries. Twenty countries have no observation in this window, and three more have happiness but no GDP. Earlier observations remain available in their histories.</p>
+		<p>Years label the end of overlapping three-year survey windows. Missing observations are not filled. Country averages do not describe every resident, and these visualizations show associations, not causal effects.</p>
+		<p>Interaction inspiration: <a href="https://pudding.cool/2025/04/wine-animals/" target="_blank" rel="noreferrer">The Pudding’s wine bottles</a> for choosing an object before analyzing it, and <a href="https://pudding.cool/2022/12/yard-sale/" target="_blank" rel="noreferrer">Yard-sale model</a> for unfolding a complex idea a step at a time. Artwork and implementation here are original.</p>
+	{/if}
 </dialog>
 
 <style>
