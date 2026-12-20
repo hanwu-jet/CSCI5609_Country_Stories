@@ -83,3 +83,15 @@ Open the displayed local URL with `/CSCI5609_Country_Stories/journey` appended.
 The existing dataset includes 167 countries and 14 overlapping survey windows labeled by their end year (2011–2025). GDP per capita uses purchasing-power-adjusted dollars; life evaluation uses a 0–10 scale. The latest window has 144 countries with both measures. The trajectory grouping uses relative changes across complete observed windows; it is exploratory, not a causal or confirmatory analysis. See the in-app measurement notes and `docs/trajectory-demo.md` for details.
 
 Data sources remain the team’s World Happiness Report and World Bank preparation. The original map retains its existing external GeoJSON source. Flag geometry derives from `lipis/flag-icons`; its MIT license and detailed attribution are in `static/flags/`. No new blanket license is asserted over the original group project.
+
+## Sources
+- Life evaluation (happiness) scores and the six factor contributions: World Happiness Report 2026, data for Figure 2.1 (3-year averages, survey windows 2009–2011 to 2023–2025). https://files.worldhappiness.report/WHR26_Data_Figure_2.1.xlsx
+Helliwell, J. F., Layard, R., Sachs, J. D., De Neve, J.-E., Aknin, L. B., & Wang, S. (Eds.). (2026). World Happiness Report 2026. University of Oxford: Wellbeing Research Centre.
+The life evaluations come from the Gallup World Poll (Cantril ladder, 0–10). We used the scores as published in the WHR, not Gallup's raw survey data.
+- GDP per capita: World Bank, World Development Indicators, GDP per capita, PPP (constant 2021 international $), indicator NY.GDP.PCAP.PP.KD. https://data.worldbank.org/indicator/NY.GDP.PCAP.PP.KD (accessed October 2026)
+- Population: World Bank, World Development Indicators, SP.POP.TOTL. https://data.worldbank.org/indicator/SP.POP.TOTL
+- Region and income group: World Bank country classifications, from the World Bank API. https://api.worldbank.org/v2/country
+- 2015–2019 scores for the original map: World Happiness Report dataset on Kaggle (Sustainable Development Solutions Network). https://www.kaggle.com/datasets/unsdsn/world-happiness
+- Map outlines: original map from datasets/geo-countries (based on Natural Earth), https://github.com/datasets/geo-countries. Globe from Natural Earth 1:110m Admin 0 Countries, https://github.com/nvkelso/natural-earth-vector. Natural Earth data is in the public domain.
+- Flags: lipis/flag-icons, MIT License, https://github.com/lipis/flag-icons
+- Hand tracking: MediaPipe Hands
