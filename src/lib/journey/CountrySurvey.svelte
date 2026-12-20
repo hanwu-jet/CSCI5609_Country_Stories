@@ -187,40 +187,56 @@
 				{:else}
 					<div class="answer-panel" class:camera={mode === 'camera'} style:--color={question.color} style:--ink={question.ink}>
 						<p class="eyebrow">Question {answers.length + 1} of {factors.length}<span>{question.label}</span></p>
-						<h2 class="question" id="country-survey-title" aria-live="polite">{question.question}</h2>
 						{#if mode === 'camera'}
-							<div class="preview">
+								<div class="camera-stage">
 								<video bind:this={video} autoplay muted playsinline aria-label="Camera preview for hand tracking"></video>
-								<span class="status" role="status">
-									{#if hold}
-										<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke-width="2.5" aria-hidden="true">
-											<circle stroke="#ffffff59" cx="10" cy="10" r="8" />
-											<circle stroke="#83ecd1" cx="10" cy="10" r="8" pathLength="1" stroke-dasharray={`${hold} 1`} transform="rotate(-90 10 10)" />
-										</svg>
-									{/if}
-									{status}
-								</span>
-							</div>
+									<div class="camera-overlay">
+										<div class="camera-question">
+											<h2 id="country-survey-title" aria-live="polite">{question.question}</h2>
+											<p>Adjust the score with the slider or move your hand.</p>
+										</div>
+										<div class="camera-rating">
+											<div class="rating">
+												<label for="country-survey-score">Your score</label>
+												<output for="country-survey-score">{score}<small> / 10</small></output>
+											</div>
+											<input id="country-survey-score" type="range" min="0" max="10" step="1" bind:value={score} aria-describedby="country-survey-title" style:--percent={score * 10 + '%'} />
+											<div class="range-labels"><span>0 · Not at all</span><span>10 · A great deal</span></div>
+										</div>
+										<div class="camera-actions">
+											<button class="secondary" onclick={useSlider}>Turn off camera</button>
+											<button class="primary" onclick={saveAnswer}>Save answer
+												<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6" /></svg>
+											</button>
+										</div>
+									</div>
+									<span class="status" role="status">
+										{#if hold}
+											<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke-width="2.5" aria-hidden="true">
+												<circle stroke="#ffffff59" cx="10" cy="10" r="8" />
+												<circle stroke="#83ecd1" cx="10" cy="10" r="8" pathLength="1" stroke-dasharray={`${hold} 1`} transform="rotate(-90 10 10)" />
+											</svg>
+										{/if}
+										{status}
+									</span>
+								</div>
 							<p class="hint">Move your hand up or down. Hold a thumbs-up for {HOLD_MS / 1000} s to save.</p>
-						{:else if error}
-							<p class="error" role="alert">{error}</p>
-						{/if}
-						<div class="rating">
-							<label for="country-survey-score">Your score</label>
-							<output for="country-survey-score">{score}<small> / 10</small></output>
-						</div>
-						<input id="country-survey-score" type="range" min="0" max="10" step="1" bind:value={score} aria-describedby="country-survey-title" style:--percent={score * 10 + '%'} />
-						<div class="range-labels"><span>0 · Not at all</span><span>10 · A great deal</span></div>
-						<div class="actions">
-							{#if mode === 'camera'}
-								<button class="secondary" onclick={useSlider}>Turn off camera</button>
 							{:else}
-								<button class="secondary" onclick={() => mode = 'hint'}>{@render cameraIcon()} Use camera</button>
+								<h2 class="question" id="country-survey-title" aria-live="polite">{question.question}</h2>
+								{#if error}<p class="error" role="alert">{error}</p>{/if}
+								<div class="rating">
+									<label for="country-survey-score">Your score</label>
+									<output for="country-survey-score">{score}<small> / 10</small></output>
+								</div>
+								<input id="country-survey-score" type="range" min="0" max="10" step="1" bind:value={score} aria-describedby="country-survey-title" style:--percent={score * 10 + '%'} />
+								<div class="range-labels"><span>0 · Not at all</span><span>10 · A great deal</span></div>
+								<div class="actions">
+									<button class="secondary" onclick={() => mode = 'hint'}>{@render cameraIcon()} Use camera</button>
+									<button class="primary" onclick={saveAnswer}>Save answer
+										<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6" /></svg>
+									</button>
+								</div>
 							{/if}
-							<button class="primary" onclick={saveAnswer}>Save answer
-								<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 10h15m-6-6 6 6-6 6" /></svg>
-							</button>
-						</div>
 					</div>
 				{/if}
 			</div>
@@ -273,9 +289,21 @@
 	.eyebrow span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
 	.eyebrow span::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--color); }
 	.question { margin: 16px 0 0; font-size: clamp(23px, 3.1vw, 29px); line-height: 1.25; min-height: 5em; text-wrap: pretty; letter-spacing: -.45px; }
-	.camera .question { margin: 10px 0 16px; font-size: clamp(19px, 2.45vw, 23px); min-height: 0; }
-	.preview { position: relative; border-radius: 14px; height: clamp(166px, 27svh, 245px); background: #183746; overflow: hidden; }
-	video { display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+	.camera-stage { position: relative; min-height: clamp(430px, 58svh, 570px); border-radius: 18px; background: #183746; overflow: hidden; isolation: isolate; }
+	video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+	.camera-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: clamp(22px, 4vw, 34px); color: #fff; background: linear-gradient(#102f40e8 0%, #102f4059 39%, #102f4030 56%, #102f40f2 100%); }
+	.camera-question { max-width: 580px; }
+	.camera-question h2 { margin: 10px 0 7px; font: 400 clamp(23px, 3vw, 32px)/1.18 Georgia, 'Times New Roman', serif; letter-spacing: -.55px; text-wrap: pretty; }
+	.camera-question p { color: #e0edef; font-size: 13px; }
+	.camera-rating { width: 100%; max-width: 590px; }
+	.camera .rating { margin: 0 0 4px; color: #e8f2f3; }
+	.camera .rating output { color: #fff; font-size: 42px; }
+	.camera .rating small { color: #d4e3e5; }
+	.camera input[type='range'] { background-image: linear-gradient(to right, var(--color) var(--percent), #ffffff66 var(--percent)); }
+	.camera .range-labels { color: #e0edef; }
+	.camera-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
+	.camera-actions .secondary { color: #e5f0f1; }
+	.camera-actions .secondary:hover { color: #fff; }
 	.status { position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 7px; min-height: 30px; border-radius: 22px; color: #fff; background: #122f40dc; padding: 5px 11px; font: 13px/1.3 Arial, sans-serif; }
 	.error { margin: 12px 0 0; color: #99411c; font-size: 13px; }
 	.hint, .note, .caption, .range-labels { color: #566f7a; font-size: 13px; }
@@ -284,8 +312,6 @@
 	.rating { margin: 18px 0 6px; font-size: 15px; color: #486571; }
 	.rating output { color: var(--ink); font: 400 44px/1 Georgia, serif; font-variant-numeric: tabular-nums; }
 	.rating small { font: 16px/1 Arial, sans-serif; color: #58707a; }
-	.camera .rating { margin: 12px 0 4px; }
-	.camera output { font-size: 32px; }
 	input[type='range'] {
 		appearance: none; display: block; width: 100%; height: 26px; cursor: pointer; margin: 0;
 		background: linear-gradient(to right, var(--color) var(--percent), #dfe8ea var(--percent)) center / 100% 5px no-repeat;
@@ -294,7 +320,6 @@
 	input[type='range']::-moz-range-thumb { width: 15px; height: 15px; border: 3px solid #fff; border-radius: 100%; background: var(--color); box-shadow: 0 0 0 1px var(--color); }
 	.range-labels { margin-top: 4px; }
 	.actions { margin-top: 38px; gap: 8px; }
-	.camera .actions { margin-top: 20px; }
 	aside {
 		display: flex; flex-direction: column; align-items: center; justify-content: center;
 		background: radial-gradient(ellipse at center, #fbfefe 10%, #edf6f6); text-align: center;
@@ -327,8 +352,7 @@
 		.controls { padding-block: 20px; }
 		.welcome { padding-block: 26px 18px; }
 		.start-actions { margin-top: 18px; }
-		.camera .actions { margin-top: 12px; }
-		.camera .question { font-size: 19px; }
+		.camera-stage { min-height: 400px; }
 		aside { gap: 10px; padding-block: 28px 20px; }
 	}
 	@media (max-width: 650px) {
@@ -337,5 +361,9 @@
 		.start-actions, .actions { flex-wrap: wrap; gap: 8px 16px; }
 		.controls { padding: 42px 20px 24px; }
 		aside { padding: 22px; }
+		.camera-stage { min-height: 470px; }
+		.camera-overlay { padding: 20px; }
+		.camera-actions { align-items: stretch; flex-direction: column-reverse; }
+		.camera-actions button { width: 100%; }
 	}
 </style>
